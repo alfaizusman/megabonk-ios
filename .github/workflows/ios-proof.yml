@@ -64,7 +64,7 @@ jobs:
           unity-cli setup-unity \
             --unity-version 2023.2.22f1 \
             --changeset 6b19bf4f8115 \
-            --modules ios mac-il2cpp \
+            --modules ios,mac-il2cpp \
             --allow-security-alert
 
       - name: Cache Unity Library
