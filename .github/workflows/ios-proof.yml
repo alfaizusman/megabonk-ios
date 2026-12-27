@@ -1,7 +1,8 @@
-# Megabonk iOS pipeline proof: tiny Unity project, no game data.
-# Proves Unity license + iOS export + unsigned IPA packaging only.
-# Manual run only. Requires UNITY_LICENSE / UNITY_EMAIL /
-# UNITY_PASSWORD repository secrets (Unity Personal license).
+# Megabonk iOS pipeline proof v2: no PC needed.
+# Activates Unity Personal on the runner itself with only
+# UNITY_EMAIL / UNITY_PASSWORD secrets (no .ulf license file),
+# using unity-cli, then exports the Xcode project.
+# Tiny Unity project, no game data. Manual run only.
 name: Megabonk iOS proof
 
 "on":
@@ -17,25 +18,54 @@ jobs:
     steps:
       - name: Check Unity secrets
         env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: |
           missing=0
-          for name in UNITY_LICENSE UNITY_EMAIL UNITY_PASSWORD; do
+          for name in UNITY_EMAIL UNITY_PASSWORD; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing repository secret: $name"
               missing=1
             fi
           done
           if [ "$missing" -ne 0 ]; then
-            echo "Add the Unity Personal license secrets first, then rerun."
+            echo "Add UNITY_EMAIL and UNITY_PASSWORD secrets first, then rerun."
             exit 1
           fi
           echo "Unity secrets are present."
 
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install unity-cli
+        run: npm install -g @rage-against-the-pixel/unity-cli
+
+      - name: Cache Unity editor
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Unity
+            ~/.local/share/unityhub
+          key: unity-editor-2023.2.22f1-ios-v1
+
+      - name: Activate Unity Personal license
+        env:
+          UNITY_USERNAME: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: unity-cli activate-license --license personal
+
+      - name: Install Unity editor with iOS module
+        run: |
+          unity-cli setup-unity \
+            --unity-version 2023.2.22f1 \
+            --changeset 6b19bf4f8115 \
+            --modules ios \
+            --allow-security-alert
 
       - name: Cache Unity Library
         uses: actions/cache@v4
@@ -46,18 +76,13 @@ jobs:
             Library-ios-proof-
 
       - name: Build Xcode project
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        with:
-          targetPlatform: iOS
-          unityVersion: 2023.2.22f1
-          projectPath: ios-proof
-          buildMethod: IosProofBuild.Build
-          buildName: MegabonkIOSProof
-          buildsPath: build
+        run: |
+          unity-cli run --unity-project ios-proof \
+            -quit -batchmode -nographics \
+            -buildTarget iOS \
+            -executeMethod IosProofBuild.Build \
+            -customBuildPath "$GITHUB_WORKSPACE/build/iOS" \
+            -logFile -
 
       - name: Verify Xcode project
         run: |
@@ -71,6 +96,10 @@ jobs:
           name: MegabonkIOSProof-Xcode
           path: build/iOS
           if-no-files-found: error
+
+      - name: Return Unity license
+        if: always()
+        run: unity-cli return-license --license personal || true
 
   package:
     name: Unsigned IPA
