@@ -1,8 +1,8 @@
-# Megabonk iOS pipeline proof v2: no PC needed.
-# Activates Unity Personal on the runner itself with only
-# UNITY_EMAIL / UNITY_PASSWORD secrets (no .ulf license file),
-# using unity-cli, then exports the Xcode project.
-# Tiny Unity project, no game data. Manual run only.
+# Megabonk iOS pipeline proof v3: everything on one Mac runner.
+# Unity export must happen on macOS: a Linux export lacks the Mac
+# IL2CPP deploy tools Xcode needs (bee_backend/mac-arm64 missing).
+# Activates Unity Personal on the runner with only UNITY_EMAIL /
+# UNITY_PASSWORD secrets. Tiny project, no game data. Manual only.
 name: Megabonk iOS proof
 
 "on":
@@ -12,9 +12,9 @@ permissions:
   contents: read
 
 jobs:
-  export:
-    name: Unity iOS export
-    runs-on: ubuntu-latest
+  build:
+    name: Unity iOS proof IPA
+    runs-on: macos-latest
     steps:
       - name: Check Unity secrets
         env:
@@ -50,8 +50,8 @@ jobs:
         with:
           path: |
             ~/Unity
-            ~/.local/share/unityhub
-          key: unity-editor-2023.2.22f1-ios-v1
+            /Applications/Unity
+          key: unity-editor-mac-2023.2.22f1-ios-v1
 
       - name: Activate Unity Personal license
         env:
@@ -71,9 +71,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ios-proof/Library
-          key: Library-ios-proof-${{ hashFiles('ios-proof/Assets/**', 'ios-proof/Packages/**', 'ios-proof/ProjectSettings/**') }}
+          key: Library-ios-proof-mac-${{ hashFiles('ios-proof/Assets/**', 'ios-proof/Packages/**', 'ios-proof/ProjectSettings/**') }}
           restore-keys: |
-            Library-ios-proof-
+            Library-ios-proof-mac-
 
       - name: Build Xcode project
         run: |
@@ -90,40 +90,13 @@ jobs:
           echo "Xcode project: $proj"
           test -n "$proj" && test -d "$proj"
 
-      - name: Upload Xcode project
-        uses: actions/upload-artifact@v4
-        with:
-          name: MegabonkIOSProof-Xcode
-          path: build/iOS
-          if-no-files-found: error
-
-      - name: Return Unity license
-        if: always()
-        run: unity-cli return-license --license personal || true
-
-  package:
-    name: Unsigned IPA
-    needs: export
-    runs-on: macos-latest
-    steps:
-      - name: Download Xcode project
-        uses: actions/download-artifact@v4
-        with:
-          name: MegabonkIOSProof-Xcode
-          path: xcode
-
       - name: Show Xcode version
         run: xcodebuild -version
 
       - name: Build app unsigned
         run: |
           set -euo pipefail
-          proj="$(find xcode -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)"
-          if [ -z "$proj" ]; then
-            echo "::error::Unity-iPhone.xcodeproj not found in artifact"
-            find xcode -maxdepth 3 -print | head -n 50
-            exit 1
-          fi
+          proj="$(find build -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)"
           echo "Xcode project: $proj"
           xcodebuild \
             -project "$proj" \
@@ -171,3 +144,7 @@ jobs:
           name: MegabonkIOSProof-unsigned-IPA
           path: MegabonkIOSProof-unsigned.ipa
           if-no-files-found: error
+
+      - name: Return Unity license
+        if: always()
+        run: unity-cli return-license --license personal || true
