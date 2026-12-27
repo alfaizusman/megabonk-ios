@@ -51,7 +51,7 @@ jobs:
           path: |
             ~/Unity
             /Applications/Unity
-          key: unity-editor-mac-2023.2.22f1-ios-v1
+          key: unity-editor-mac-2023.2.22f1-ios-v2
 
       - name: Activate Unity Personal license
         env:
@@ -64,7 +64,7 @@ jobs:
           unity-cli setup-unity \
             --unity-version 2023.2.22f1 \
             --changeset 6b19bf4f8115 \
-            --modules ios \
+            --modules ios mac-il2cpp \
             --allow-security-alert
 
       - name: Cache Unity Library
@@ -89,6 +89,27 @@ jobs:
           proj="$(find build -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)"
           echo "Xcode project: $proj"
           test -n "$proj" && test -d "$proj"
+
+      - name: Ensure IL2CPP deploy tools
+        run: |
+          set -uo pipefail
+          echo "Deploy tools in exported project:"
+          find build -path '*deploy_arm64*' -maxdepth 8 -print | head -n 20 || true
+          echo "Deploy tools in Unity install:"
+          find /Applications/Unity -name il2cpp -path '*deploy_arm64*' -print 2>/dev/null | head -n 20 || true
+          dest="build/iOS/Il2CppOutputProject/IL2CPP/build/deploy_arm64"
+          if [ ! -x "$dest/il2cpp" ]; then
+            src="$(find /Applications/Unity -type d -name deploy_arm64 -print 2>/dev/null | head -n 1)"
+            echo "Copying deploy tools from: $src"
+            if [ -n "$src" ]; then
+              mkdir -p "$(dirname "$dest")"
+              rm -rf "$dest"
+              cp -R "$src" "$dest"
+              chmod -R +x "$dest" || true
+            fi
+          fi
+          ls -la "$dest" || true
+          test -x "$dest/il2cpp"
 
       - name: Show Xcode version
         run: xcodebuild -version
