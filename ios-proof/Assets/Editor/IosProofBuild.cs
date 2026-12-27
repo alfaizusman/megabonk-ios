@@ -122,7 +122,7 @@ public static class IosProofBuild
         PlayerSettings.SetScriptingBackend(
             BuildTargetGroup.iOS, ScriptingImplementation.IL2CPP);
         PlayerSettings.SetArchitecture(BuildTargetGroup.iOS, 1); // ARM64
-        PlayerSettings.iOS.targetOSVersionString = "13.0";
+        PlayerSettings.iOS.targetOSVersionString = "15.0";
         PlayerSettings.iOS.buildNumber = "1";
         // Unsigned proof: signing is handled later by the sideload tool.
         PlayerSettings.iOS.appleEnableAutomaticSigning = false;
