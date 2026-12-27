@@ -134,6 +134,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
             build
 
       - name: Package unsigned IPA
@@ -147,6 +148,15 @@ jobs:
           fi
           echo "App: $app_path"
           test -f "$app_path/Info.plist"
+          # Sign inside-out (guide trap): frameworks/dylibs first, then app.
+          if [ -d "$app_path/Frameworks" ]; then
+            find "$app_path/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -print0 |
+              while IFS= read -r -d '' item; do
+                codesign --force --sign - "$item"
+              done
+          fi
+          codesign --force --sign - "$app_path"
+          codesign -dv "$app_path/Frameworks/UnityFramework.framework" 2>&1 | grep -i 'Signature=adhoc' || true
           rm -rf Payload MegabonkIOSProof-unsigned.ipa
           mkdir Payload
           cp -R "$app_path" Payload/
