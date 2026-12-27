@@ -1,0 +1,134 @@
+# Megabonk iOS pipeline proof: tiny Unity project, no game data.
+# Proves Unity license + iOS export + unsigned IPA packaging only.
+# Manual run only. Requires UNITY_LICENSE / UNITY_EMAIL /
+# UNITY_PASSWORD repository secrets (Unity Personal license).
+name: Megabonk iOS proof
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    name: Unity iOS export
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Unity secrets
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          missing=0
+          for name in UNITY_LICENSE UNITY_EMAIL UNITY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Add the Unity Personal license secrets first, then rerun."
+            exit 1
+          fi
+          echo "Unity secrets are present."
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: ios-proof/Library
+          key: Library-ios-proof-${{ hashFiles('ios-proof/Assets/**', 'ios-proof/Packages/**', 'ios-proof/ProjectSettings/**') }}
+          restore-keys: |
+            Library-ios-proof-
+
+      - name: Build Xcode project
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          targetPlatform: iOS
+          unityVersion: 2023.2.22f1
+          projectPath: ios-proof
+          buildMethod: IosProofBuild.Build
+          buildName: MegabonkIOSProof
+          buildsPath: build
+
+      - name: Verify Xcode project
+        run: |
+          proj="$(find build -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)"
+          echo "Xcode project: $proj"
+          test -n "$proj" && test -d "$proj"
+
+      - name: Upload Xcode project
+        uses: actions/upload-artifact@v4
+        with:
+          name: MegabonkIOSProof-Xcode
+          path: build/iOS
+          if-no-files-found: error
+
+  package:
+    name: Unsigned IPA
+    needs: export
+    runs-on: macos-latest
+    steps:
+      - name: Download Xcode project
+        uses: actions/download-artifact@v4
+        with:
+          name: MegabonkIOSProof-Xcode
+          path: xcode
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build app unsigned
+        run: |
+          set -euo pipefail
+          proj="$(find xcode -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)"
+          if [ -z "$proj" ]; then
+            echo "::error::Unity-iPhone.xcodeproj not found in artifact"
+            find xcode -maxdepth 3 -print | head -n 50
+            exit 1
+          fi
+          echo "Xcode project: $proj"
+          xcodebuild \
+            -project "$proj" \
+            -scheme Unity-iPhone \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath derived \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          app_path="$(find derived/Build/Products -maxdepth 2 -name '*.app' -type d | head -n 1)"
+          if [ -z "$app_path" ]; then
+            echo "::error::No .app found in derived data"
+            find derived/Build/Products -maxdepth 3 -print || true
+            exit 1
+          fi
+          echo "App: $app_path"
+          test -f "$app_path/Info.plist"
+          rm -rf Payload MegabonkIOSProof-unsigned.ipa
+          mkdir Payload
+          cp -R "$app_path" Payload/
+          zip -qry MegabonkIOSProof-unsigned.ipa Payload
+          echo "IPA contents:"
+          unzip -l MegabonkIOSProof-unsigned.ipa | head -n 40
+          ls -lh MegabonkIOSProof-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MegabonkIOSProof-unsigned-IPA
+          path: MegabonkIOSProof-unsigned.ipa
+          if-no-files-found: error
