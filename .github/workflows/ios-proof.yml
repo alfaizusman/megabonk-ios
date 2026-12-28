@@ -110,6 +110,20 @@ jobs:
           fi
           ls -la "$dest" || true
           test -x "$dest/il2cpp"
+          # Xcode's IL2CPP script looks in derived artifacts, not build/iOS.
+          # Seed that exact location before xcodebuild runs.
+          art="derived/Build/Intermediates.noindex/Unity-iPhone.build/Release-iphoneos/artifacts/arm64"
+          echo "Seeding Xcode artifacts: $art"
+          mkdir -p "$art/buildstate"
+          rm -rf "$art/buildstate/Il2CppOutputProject" "$art/bee_backend"
+          cp -R "build/iOS/Il2CppOutputProject" "$art/buildstate/"
+          if [ -d "$dest/bee_backend" ]; then
+            cp -R "$dest/bee_backend" "$art/bee_backend"
+          fi
+          chmod -R +x "$art/buildstate/Il2CppOutputProject/IL2CPP/build/deploy_arm64" "$art/bee_backend" || true
+          ls -la "$art/buildstate/Il2CppOutputProject/IL2CPP/build/deploy_arm64/il2cpp"
+          ls -la "$art/bee_backend/mac-arm64/bee_backend" || true
+          test -x "$art/buildstate/Il2CppOutputProject/IL2CPP/build/deploy_arm64/il2cpp"
 
       - name: Show Xcode version
         run: xcodebuild -version
