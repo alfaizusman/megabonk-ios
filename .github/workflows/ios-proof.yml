@@ -120,6 +120,11 @@ jobs:
           if [ -d "$dest/bee_backend" ]; then
             cp -R "$dest/bee_backend" "$art/bee_backend"
           fi
+          if [ -d "build/iOS/Libraries" ]; then
+            rm -rf "$art/buildstate/Libraries"
+            cp -R "build/iOS/Libraries" "$art/buildstate/"
+          fi
+          ls -la "$art/buildstate/Libraries/baselib.a" || true
           chmod -R +x "$art/buildstate/Il2CppOutputProject/IL2CPP/build/deploy_arm64" "$art/bee_backend" || true
           ls -la "$art/buildstate/Il2CppOutputProject/IL2CPP/build/deploy_arm64/il2cpp"
           ls -la "$art/bee_backend/mac-arm64/bee_backend" || true
