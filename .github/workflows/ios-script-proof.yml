@@ -81,7 +81,7 @@ jobs:
           rm -rf ios-proof/Assets/GameScripts
           cp -R unity/OpenBonk/Assets/Scripts ios-proof/Assets/GameScripts
           rm -rf ios-proof/Assets/GameScripts/Assembly-CSharp/Rewired
-          printf -- '-define:OPENBONK_NO_REWIRED\n' > ios-proof/Assets/csc.rsp
+          grep -rl 'OPENBONK_NO_REWIRED' ios-proof/Assets/GameScripts --include='*.cs' | xargs sed -i 's/#if !OPENBONK_NO_REWIRED || UNITY_EDITOR/#if false/'
           cat > ios-proof/Assets/GameScripts/IosStubs.cs <<'CSEOF'
           using System;
           namespace Steamworks {
