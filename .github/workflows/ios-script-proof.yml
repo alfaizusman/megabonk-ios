@@ -87,8 +87,7 @@ jobs:
           p='ios-proof/Packages/manifest.json'
           d=json.load(open(p))
           d['dependencies'].update({
-            'com.unity.ugui':'1.0.0',
-            'com.unity.textmeshpro':'3.0.6',
+            'com.unity.ugui':'2.0.0',
             'com.unity.localization':'1.4.5',
             'com.unity.postprocessing':'3.4.0',
           })
