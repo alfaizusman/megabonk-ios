@@ -1,0 +1,211 @@
+# Megabonk iOS pipeline proof v3: everything on one Mac runner.
+# Unity export must happen on macOS: a Linux export lacks the Mac
+# IL2CPP deploy tools Xcode needs (bee_backend/mac-arm64 missing).
+# Activates Unity Personal on the runner with only UNITY_EMAIL /
+# UNITY_PASSWORD secrets. Tiny project, no game data. Manual only.
+name: Megabonk iOS script proof
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Unity iOS script proof
+    runs-on: macos-latest
+    steps:
+      - name: Check Unity secrets
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          missing=0
+          for name in UNITY_EMAIL UNITY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Add UNITY_EMAIL and UNITY_PASSWORD secrets first, then rerun."
+            exit 1
+          fi
+          echo "Unity secrets are present."
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install unity-cli
+        run: npm install -g @rage-against-the-pixel/unity-cli
+
+      - name: Cache Unity editor
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Unity
+            /Applications/Unity
+          key: unity-editor-mac-2023.2.22f1-ios-v2
+
+      - name: Activate Unity Personal license
+        env:
+          UNITY_USERNAME: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: unity-cli activate-license --license personal
+
+      - name: Install Unity editor with iOS module
+        run: |
+          unity-cli setup-unity \
+            --unity-version 2023.2.22f1 \
+            --changeset 6b19bf4f8115 \
+            --modules ios,mac-il2cpp \
+            --allow-security-alert
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: ios-proof/Library
+          key: Library-ios-proof-mac-${{ hashFiles('ios-proof/Assets/**', 'ios-proof/Packages/**', 'ios-proof/ProjectSettings/**') }}
+          restore-keys: |
+            Library-ios-proof-mac-
+
+      - name: Inject game scripts and packages
+        run: |
+          set -euo pipefail
+          rm -rf ios-proof/Assets/GameScripts
+          cp -R unity/OpenBonk/Assets/Scripts ios-proof/Assets/GameScripts
+          echo "Script files injected:"
+          find ios-proof/Assets/GameScripts -name '*.cs' | wc -l
+          python3 - <<'PYEOF'
+          import json
+          p='ios-proof/Packages/manifest.json'
+          d=json.load(open(p))
+          d['dependencies'].update({
+            'com.unity.ugui':'1.0.0',
+            'com.unity.textmeshpro':'3.0.6',
+            'com.unity.localization':'1.4.5',
+            'com.unity.postprocessing':'3.4.0',
+          })
+          json.dump(d,open(p,'w'),indent=2)
+          print(open(p).read())
+          PYEOF
+
+      - name: Build Xcode project
+        run: |
+          unity-cli run --unity-project ios-proof \
+            -quit -batchmode -nographics \
+            -buildTarget iOS \
+            -executeMethod IosProofBuild.Build \
+            -customBuildPath "$GITHUB_WORKSPACE/build/iOS" \
+            -logFile -
+
+      - name: Verify Xcode project
+        run: |
+          proj="$(find build -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)"
+          echo "Xcode project: $proj"
+          test -n "$proj" && test -d "$proj"
+
+      - name: Ensure IL2CPP deploy tools
+        run: |
+          set -uo pipefail
+          echo "Deploy tools in exported project:"
+          find build -path '*deploy_arm64*' -maxdepth 8 -print | head -n 20 || true
+          echo "Deploy tools in Unity install:"
+          find /Applications/Unity -name il2cpp -path '*deploy_arm64*' -print 2>/dev/null | head -n 20 || true
+          dest="build/iOS/Il2CppOutputProject/IL2CPP/build/deploy_arm64"
+          if [ ! -x "$dest/il2cpp" ]; then
+            src="$(find /Applications/Unity -type d -name deploy_arm64 -print 2>/dev/null | head -n 1)"
+            echo "Copying deploy tools from: $src"
+            if [ -n "$src" ]; then
+              mkdir -p "$(dirname "$dest")"
+              rm -rf "$dest"
+              cp -R "$src" "$dest"
+              chmod -R +x "$dest" || true
+            fi
+          fi
+          ls -la "$dest" || true
+          test -x "$dest/il2cpp"
+          # Xcode's IL2CPP script looks in derived artifacts, not build/iOS.
+          # Seed that exact location before xcodebuild runs.
+          art="derived/Build/Intermediates.noindex/Unity-iPhone.build/Release-iphoneos/artifacts/arm64"
+          echo "Seeding Xcode artifacts: $art"
+          mkdir -p "$art/buildstate"
+          rm -rf "$art/buildstate/Il2CppOutputProject" "$art/bee_backend"
+          cp -R "build/iOS/Il2CppOutputProject" "$art/buildstate/"
+          if [ -d "$dest/bee_backend" ]; then
+            cp -R "$dest/bee_backend" "$art/bee_backend"
+          fi
+          if [ -d "build/iOS/Libraries" ]; then
+            rm -rf "$art/buildstate/Libraries"
+            cp -R "build/iOS/Libraries" "$art/buildstate/"
+          fi
+          ls -la "$art/buildstate/Libraries/baselib.a" || true
+          chmod -R +x "$art/buildstate/Il2CppOutputProject/IL2CPP/build/deploy_arm64" "$art/bee_backend" || true
+          ls -la "$art/buildstate/Il2CppOutputProject/IL2CPP/build/deploy_arm64/il2cpp"
+          ls -la "$art/bee_backend/mac-arm64/bee_backend" || true
+          test -x "$art/buildstate/Il2CppOutputProject/IL2CPP/build/deploy_arm64/il2cpp"
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build app unsigned
+        run: |
+          set -euo pipefail
+          proj="$(find build -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)"
+          echo "Xcode project: $proj"
+          xcodebuild \
+            -project "$proj" \
+            -scheme Unity-iPhone \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath derived \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          app_path="$(find derived/Build/Products -maxdepth 2 -name '*.app' -type d | head -n 1)"
+          if [ -z "$app_path" ]; then
+            echo "::error::No .app found in derived data"
+            find derived/Build/Products -maxdepth 3 -print || true
+            exit 1
+          fi
+          echo "App: $app_path"
+          test -f "$app_path/Info.plist"
+          # Sign inside-out (guide trap): frameworks/dylibs first, then app.
+          if [ -d "$app_path/Frameworks" ]; then
+            find "$app_path/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -print0 |
+              while IFS= read -r -d '' item; do
+                codesign --force --sign - "$item"
+              done
+          fi
+          codesign --force --sign - "$app_path"
+          codesign -dv "$app_path/Frameworks/UnityFramework.framework" 2>&1 | grep -i 'Signature=adhoc' || true
+          rm -rf Payload MegabonkIOSProof-unsigned.ipa
+          mkdir Payload
+          cp -R "$app_path" Payload/
+          zip -qry MegabonkIOSProof-unsigned.ipa Payload
+          echo "IPA contents:"
+          unzip -l MegabonkIOSProof-unsigned.ipa | head -n 40
+          ls -lh MegabonkIOSProof-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MegabonkIOSProof-unsigned-IPA
+          path: MegabonkIOSProof-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Return Unity license
+        if: always()
+        run: unity-cli return-license --license personal || true
