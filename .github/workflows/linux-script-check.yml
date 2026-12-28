@@ -1,0 +1,158 @@
+# Megabonk iOS pipeline proof v3: everything on one Mac runner.
+# Unity export must happen on macOS: a Linux export lacks the Mac
+# IL2CPP deploy tools Xcode needs (bee_backend/mac-arm64 missing).
+# Activates Unity Personal on the runner with only UNITY_EMAIL /
+# UNITY_PASSWORD secrets. Tiny project, no game data. Manual only.
+name: Megabonk Linux script check
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Unity Linux script check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Unity secrets
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          missing=0
+          for name in UNITY_EMAIL UNITY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Add UNITY_EMAIL and UNITY_PASSWORD secrets first, then rerun."
+            exit 1
+          fi
+          echo "Unity secrets are present."
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install unity-cli
+        run: npm install -g @rage-against-the-pixel/unity-cli
+
+      - name: Cache Unity editor
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Unity
+          key: unity-editor-linux-2023.2.22f1-v1
+
+      - name: Activate Unity Personal license
+        env:
+          UNITY_USERNAME: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: unity-cli activate-license --license personal
+
+      - name: Install Unity editor
+        run: |
+          unity-cli setup-unity \
+            --unity-version 2023.2.22f1 \
+            --changeset 6b19bf4f8115 \
+            --allow-security-alert
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: ios-proof/Library
+          key: Library-linux-check-${{ hashFiles('ios-proof/Assets/**', 'ios-proof/Packages/**', 'ios-proof/ProjectSettings/**') }}
+          restore-keys: |
+            Library-linux-check-
+
+      - name: Inject game scripts and packages
+        run: |
+          set -euo pipefail
+          rm -rf ios-proof/Assets/GameScripts
+          cp -R unity/OpenBonk/Assets/Scripts ios-proof/Assets/GameScripts
+          rm -rf ios-proof/Assets/GameScripts/Assembly-CSharp/Rewired
+          grep -rl 'OPENBONK_NO_REWIRED' ios-proof/Assets/GameScripts --include='*.cs' | xargs perl -i -pe 's/#if !OPENBONK_NO_REWIRED \|\| UNITY_EDITOR/#if false/'
+          cat > ios-proof/Assets/GameScripts/IosStubs.cs <<'CSEOF'
+          using System;
+          namespace Steamworks {
+            public struct AppId_t { public uint m_AppId; public AppId_t(uint id){m_AppId=id;} }
+            public struct CSteamID { public ulong m_SteamID; }
+            public struct SteamLeaderboard_t { public ulong m_SteamLeaderboard; }
+            public struct SteamAPICall_t { public ulong m_SteamAPICall; }
+            public struct GameOverlayActivated_t { public byte m_bActive; }
+            public struct LeaderboardEntry_t { public CSteamID m_steamIDUser; public int m_nGlobalRank; public int m_nScore; public int m_cDetails; public ulong m_hUGC; }
+            public struct LeaderboardFindResult_t { public SteamLeaderboard_t m_hSteamLeaderboard; public byte m_bLeaderboardFound; }
+            public struct LeaderboardScoreUploaded_t { public byte m_bSuccess; public SteamLeaderboard_t m_hSteamLeaderboard; public int m_nScore; public byte m_bScoreChanged; public int m_nGlobalRankNew; public int m_nGlobalRankPrevious; }
+            public struct LeaderboardScoresDownloaded_t { public SteamLeaderboard_t m_hSteamLeaderboard; public ulong m_hSteamLeaderboardEntries; public int m_cEntryCount; }
+            public struct PersonaStateChange_t { public ulong m_ulSteamID; public int m_nChangeFlags; }
+            public struct UserStatsReceived_t { public ulong m_nGameID; public int m_eResult; public CSteamID m_steamIDUser; }
+            public enum ELeaderboardDataRequest { Global, GlobalAroundUser, Friends, Users }
+            public class Callback<T> { public static Callback<T> Create(Action<T> f)=>new Callback<T>(); public void Dispose(){} }
+            public class CallResult<T> { public void Set(SteamAPICall_t c, Action<T,bool> f){} public void Dispose(){} }
+          }
+          namespace Coffee.UIExtensions {
+            public class UIParticleAttractor : UnityEngine.MonoBehaviour {}
+          }
+          CSEOF
+          echo "Script files injected:"
+          find ios-proof/Assets/GameScripts -name '*.cs' | wc -l
+          python3 - <<'PYEOF'
+          import json
+          p='ios-proof/Packages/manifest.json'
+          d=json.load(open(p))
+          d['dependencies'].update({
+            'com.unity.ugui':'2.0.0',
+            'com.unity.localization':'1.4.5',
+            'com.unity.postprocessing':'3.4.0',
+            'com.unity.addressables':'1.21.21',
+            'com.unity.splines':'2.3.0',
+            'com.unity.ai.navigation':'1.1.5',
+            'com.unity.nuget.newtonsoft-json':'3.2.1',
+            'com.unity.modules.particlesystem':'1.0.0',
+            'com.unity.modules.ai':'1.0.0',
+            'com.unity.modules.terrain':'1.0.0',
+            'com.unity.modules.vehicles':'1.0.0',
+            'com.unity.modules.cloth':'1.0.0',
+            'com.unity.modules.director':'1.0.0',
+            'com.unity.modules.imageconversion':'1.0.0',
+            'com.unity.modules.physics2d':'1.0.0',
+            'com.unity.modules.screencapture':'1.0.0',
+            'com.unity.modules.tilemap':'1.0.0',
+            'com.unity.modules.umbra':'1.0.0',
+            'com.unity.modules.wind':'1.0.0',
+          })
+          json.dump(d,open(p,'w'),indent=2)
+          print(open(p).read())
+          PYEOF
+
+      - name: Compile check only
+        run: |
+          mkdir -p ios-proof/Assets/Editor
+          cat > ios-proof/Assets/Editor/CompileCheck.cs <<'CSEOF'
+          using UnityEditor;
+          using UnityEngine;
+          public static class CompileCheck {
+            public static void Run() {
+              AssetDatabase.Refresh();
+              bool failed = EditorUtility.scriptCompilationFailed;
+              Debug.Log(failed ? "COMPILE_CHECK_FAILED" : "COMPILE_CHECK_OK");
+              EditorApplication.Exit(failed ? 1 : 0);
+            }
+          }
+          CSEOF
+          unity-cli run --unity-project ios-proof \
+            -quit -batchmode -nographics \
+            -executeMethod CompileCheck.Run \
+            -logFile -
+
+      - name: Return Unity license
+        if: always()
+        run: unity-cli return-license --license personal || true
