@@ -81,6 +81,7 @@ jobs:
           rm -rf ios-proof/Assets/GameScripts
           cp -R unity/OpenBonk/Assets/Scripts ios-proof/Assets/GameScripts
           rm -rf ios-proof/Assets/GameScripts/Assembly-CSharp/Rewired
+          printf -- '-define:OPENBONK_NO_REWIRED\n' > ios-proof/Assets/csc.rsp
           cat > ios-proof/Assets/GameScripts/IosStubs.cs <<'CSEOF'
           using System;
           namespace Steamworks {
@@ -89,6 +90,12 @@ jobs:
             public struct SteamLeaderboard_t { public ulong m_SteamLeaderboard; }
             public struct SteamAPICall_t { public ulong m_SteamAPICall; }
             public struct GameOverlayActivated_t { public byte m_bActive; }
+            public struct LeaderboardEntry_t { public CSteamID m_steamIDUser; public int m_nGlobalRank; public int m_nScore; public int m_cDetails; public ulong m_hUGC; }
+            public struct LeaderboardFindResult_t { public SteamLeaderboard_t m_hSteamLeaderboard; public byte m_bLeaderboardFound; }
+            public struct LeaderboardScoreUploaded_t { public byte m_bSuccess; public SteamLeaderboard_t m_hSteamLeaderboard; public int m_nScore; public byte m_bScoreChanged; public int m_nGlobalRankNew; public int m_nGlobalRankPrevious; }
+            public struct LeaderboardScoresDownloaded_t { public SteamLeaderboard_t m_hSteamLeaderboard; public ulong m_hSteamLeaderboardEntries; public int m_cEntryCount; }
+            public struct PersonaStateChange_t { public ulong m_ulSteamID; public int m_nChangeFlags; }
+            public struct UserStatsReceived_t { public ulong m_nGameID; public int m_eResult; public CSteamID m_steamIDUser; }
             public enum ELeaderboardDataRequest { Global, GlobalAroundUser, Friends, Users }
             public class Callback<T> { public static Callback<T> Create(Action<T> f)=>new Callback<T>(); public void Dispose(){} }
             public class CallResult<T> { public void Set(SteamAPICall_t c, Action<T,bool> f){} public void Dispose(){} }
