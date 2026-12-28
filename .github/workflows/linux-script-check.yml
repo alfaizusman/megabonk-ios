@@ -99,9 +99,18 @@ jobs:
             public class CallResult<T> { public void Set(SteamAPICall_t c, Action<T,bool> f){} public void Dispose(){} }
           }
           namespace Coffee.UIExtensions {
-            public class UIParticleAttractor : UnityEngine.MonoBehaviour {}
+            public class UIParticleAttractor : UnityEngine.MonoBehaviour { public void AddParticleSystem(UnityEngine.ParticleSystem p){} public void RemoveParticleSystem(UnityEngine.ParticleSystem p){} }
           }
           CSEOF
+          for n in MyInputManager.cs ControllerShaker.cs ConfigSettingsUtility.cs; do find ios-proof/Assets/GameScripts -name "$n" -exec perl -i -pe 's/#if UNITY_ANDROID && !UNITY_EDITOR/#if true/' {} +; done
+          python3 - <<'PYEOF'
+          import glob
+          for p in glob.glob('ios-proof/Assets/GameScripts/**/AndroidControllerVibration.cs', recursive=True):
+              s=open(p).read()
+              s=s.replace('#if UNITY_ANDROID && !UNITY_EDITOR','#if false',1)
+              s=s.replace('#endif','#else\n\tinternal static bool Available() { return false; }\n\tinternal static void Shake(float i, float d) {}\n\tinternal static void Stop() {}\n#endif',1)
+              open(p,'w').write(s)
+          PYEOF
           echo "Script files injected:"
           find ios-proof/Assets/GameScripts -name '*.cs' | wc -l
           python3 - <<'PYEOF'
