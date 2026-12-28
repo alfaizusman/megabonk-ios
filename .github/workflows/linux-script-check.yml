@@ -102,7 +102,7 @@ jobs:
             public class UIParticleAttractor : UnityEngine.MonoBehaviour { public void AddParticleSystem(UnityEngine.ParticleSystem p){} public void RemoveParticleSystem(UnityEngine.ParticleSystem p){} }
           }
           CSEOF
-          for n in MyInputManager.cs ControllerShaker.cs ConfigSettingsUtility.cs; do find ios-proof/Assets/GameScripts -name "$n" -exec perl -i -pe 's/#if UNITY_ANDROID && !UNITY_EDITOR/#if true/' {} +; done
+          for n in MyInputManager.cs ControllerShaker.cs; do find ios-proof/Assets/GameScripts -name "$n" -exec perl -i -pe 's/#if UNITY_ANDROID && !UNITY_EDITOR/#if true/' {} +; done
           python3 - <<'PYEOF'
           import glob
           for p in glob.glob('ios-proof/Assets/GameScripts/**/AndroidControllerVibration.cs', recursive=True):
@@ -111,6 +111,7 @@ jobs:
               s=s.replace('#endif','#else\n\tinternal static bool Available() { return false; }\n\tinternal static void Shake(float i, float d) {}\n\tinternal static void Stop() {}\n#endif',1)
               open(p,'w').write(s)
           PYEOF
+          find ios-proof/Assets/GameScripts -name ConfigSettingsUtility.cs -exec perl -i -pe 's/foreach \(var joystick in Rewired\.ReInput\.controllers\.Joysticks\) names\.Add\(joystick\.name\);/foreach (string name in Input.GetJoystickNames()) if (!string.IsNullOrEmpty(name)) names.Add(name);/' {} +
           echo "Script files injected:"
           find ios-proof/Assets/GameScripts -name '*.cs' | wc -l
           python3 - <<'PYEOF'
