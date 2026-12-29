@@ -59,11 +59,12 @@ public static class BuildSkinBundle
                 throw new InvalidDataException("Missing script on prefab; not a self-contained skin");
 
         // AssetRipper generates a dummy shader rather than original GPU programs.
-        // This proof uses an explicit built-in fallback, not the original look.
+        // Use a self-contained bounded toon fallback for iOS; Standard was
+        // confirmed to wash out the preview under the game's HDR lights.
         if (cfg.fallbackShader)
         {
-            var shader = Shader.Find("Standard");
-            if (!shader) throw new InvalidOperationException("Standard shader unavailable");
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/GeneratedSkinShaders/SkinPreview.shader");
+            if (!shader) throw new InvalidOperationException("SkinPreview shader unavailable");
             var mats = new HashSet<Material>();
             foreach (var path in cfg.materials)
             {
@@ -76,6 +77,10 @@ public static class BuildSkinBundle
             foreach (var mat in mats)
             {
                 Texture tex = null;
+                Vector2 scale = Vector2.one, offset = Vector2.zero;
+                Color tint = mat.HasProperty("_Color") ? mat.GetColor("_Color") : (mat.HasProperty("_AlbedoColor") ? mat.GetColor("_AlbedoColor") : Color.white);
+                float alphaClip = mat.HasProperty("_AlphaClipping") ? mat.GetFloat("_AlphaClipping") : 0f;
+                float cutoff = mat.HasProperty("_AlphaCutoff") ? mat.GetFloat("_AlphaCutoff") : .5f;
                 var so = new SerializedObject(mat);
                 var textures = so.FindProperty("m_SavedProperties.m_TexEnvs");
                 if (textures != null && textures.isArray)
@@ -89,13 +94,25 @@ public static class BuildSkinBundle
                             var second = pair.FindPropertyRelative("second");
                             if (first == null || second == null || first.stringValue != key) continue;
                             var p = second.FindPropertyRelative("m_Texture");
-                            if (p != null && p.objectReferenceValue is Texture t) tex = t;
+                            if (p != null && p.objectReferenceValue is Texture t)
+                            {
+                                tex = t;
+                                var s = second.FindPropertyRelative("m_Scale");
+                                var o = second.FindPropertyRelative("m_Offset");
+                                if (s != null) scale = s.vector2Value;
+                                if (o != null) offset = o.vector2Value;
+                            }
                         }
                         if (tex) break;
                     }
                 }
                 mat.shader = shader;
-                if (tex) mat.mainTexture = tex;
+                if (tex) { mat.mainTexture = tex; mat.mainTextureScale = scale; mat.mainTextureOffset = offset; }
+                mat.color = tint;
+                mat.SetFloat("_AlphaClipping",alphaClip);
+                mat.SetFloat("_Cutoff",cutoff);
+                mat.DisableKeyword("_EMISSION");
+                Debug.Log("IOS_SKIN_MATERIAL: "+mat.name+" shader="+mat.shader.name+" texture="+(tex ? tex.name : "<solid tint>"));
                 EditorUtility.SetDirty(mat);
             }
             AssetDatabase.SaveAssets();

@@ -12,7 +12,7 @@ from prepare_conversion import prepare
 
 HERE=pathlib.Path(__file__).resolve().parent
 
-def package(archive, record, bundle_file, output):
+def package(archive, record, bundle_file, output, require_preview_shader=False):
     with zipfile.ZipFile(archive) as z:
         manifest=z.read(record["manifest"])
         skin=json.loads(manifest)["soloSkin"]
@@ -20,6 +20,8 @@ def package(archive, record, bundle_file, output):
     detail=bundle_summary(raw,skin)
     if detail["target_platform"]!=9 or not detail["all_references_resolved"]:
         raise ValueError("Rebuilt bundle is not iOS or has missing assets")
+    if require_preview_shader and "MegabonkIOS/SkinPreviewV2" not in detail.get("shaders",[]):
+        raise ValueError("Expected bounded iOS skin shader is missing")
     for typ in ("Mesh","SkinnedMeshRenderer","AnimationClip"):
         if detail["objects"].get(typ,0)<record["objects"].get(typ,0):
             raise ValueError("Recovered "+typ+" count regressed")
@@ -61,6 +63,6 @@ def main():
     if a.runtime_compile_probe and "IOS_SKIN_LOADER_COMPILED" not in (work/"unity.log").read_text(errors="replace"):
         raise RuntimeError("Runtime loader compile marker missing")
     result=work/"converted-skin.zip"
-    detail=package(a.archive,r,out/plan["bundleName"],result)
+    detail=package(a.archive,r,out/plan["bundleName"],result,require_preview_shader=True)
     print(json.dumps({"output":str(result),"bundle":detail},indent=2))
 if __name__=="__main__":main()

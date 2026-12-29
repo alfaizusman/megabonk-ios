@@ -46,10 +46,7 @@ AssetBundle, and verifies target platform and original reference, mesh,
 renderer and animation counts before writing a separate converted ZIP.
 It keeps the original manifest intact.
 
-The editor proof replaces dummy exported shaders with Unity's built-in
-Standard material shader while attempting to retain the existing base texture.
-This is intentionally a visual fallback, **not** a faithful conversion of
-the original shader. Complex rendering, custom components, material parameters,
+The editor proof uses a standalone bounded iOS toon shader (SkinPreviewV2), preserving existing texture, tint and UV transform. The earlier Standard fallback was verified to render an overexposed model on iPhone even though textures were intact. This is intentionally a visual fallback, **not** an exact reconstruction of the original shader. Device testing of the new shader remains pending. Complex rendering, custom components, material parameters,
 jiggle/physics bones, animation behavior and game-specific integration need
 independent validation. No Windows plugins are executed or installed.
 
@@ -61,7 +58,7 @@ independent validation. No Windows plugins are executed or installed.
   four materials, three textures and its original prefab/animator.
 - The recovered prefab, controller and material references had no missing
   non-builtin GUIDs. The conversion plan resolved all six declared asset paths.
-- Eleven synthetic unit tests pass. The C# editor method is source-reviewed
+- Twelve synthetic unit tests pass. The C# editor method is source-reviewed
   only; actual iOS bundle compilation and runtime loading are still pending.
 - Full custom character packages are identified and deliberately deferred.
 

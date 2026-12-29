@@ -47,6 +47,10 @@ def prepare(archive, project, output, manifest=None):
     target=editor/"BuildSkinBundle.cs"
     if target.exists() or (project/"skin-conversion-plan.json").exists():
         raise ValueError("Conversion already prepared")
+    shader=project/"Assets/GeneratedSkinShaders/SkinPreview.shader"
+    if shader.exists(): raise ValueError("Conversion shader already exists")
+    shader.parent.mkdir(exist_ok=True)
+    shutil.copyfile(pathlib.Path(__file__).with_name("SkinPreview.shader"),shader)
     shutil.copyfile(pathlib.Path(__file__).with_name("BuildSkinBundle.cs"),target)
     (project/"skin-conversion-plan.json").write_text(json.dumps(plan,indent=2)+"\n")
     return plan

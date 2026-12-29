@@ -54,6 +54,7 @@ class Proof(unittest.TestCase):
             self.assertEqual(plan["prefab"],"Assets/mod/Model.prefab")
             self.assertEqual(plan["addresses"][0],"assets/mod/model.prefab")
             self.assertTrue((project/"Assets/Editor/BuildSkinBundle.cs").is_file())
+            self.assertTrue((project/"Assets/GeneratedSkinShaders/SkinPreview.shader").is_file())
             with self.assertRaises(ValueError):prepare(self.z,project,self.root/"bundles")
     def test_package_rejects_wrong_target(self):
         self.valid()
@@ -71,6 +72,12 @@ class Proof(unittest.TestCase):
         with zipfile.ZipFile(out) as z,zipfile.ZipFile(self.z) as original:
             self.assertEqual(z.read(r["manifest"]),original.read(r["manifest"]))
             self.assertEqual(z.read(r["bundle"]),b"test")
+    def test_package_rejects_standard_shader_when_preview_required(self):
+        self.valid()
+        f=self.root/"bundle";f.write_bytes(b"test")
+        with patch("inspect_skin.bundle_summary",return_value=D):r=inspect(self.z)["records"][0]
+        with patch("convert_skin.bundle_summary",return_value={**D,"target_platform":9,"shaders":["Standard"]}):
+            with self.assertRaises(ValueError):package(self.z,r,f,self.root/"out.zip",require_preview_shader=True)
     def test_package_rejects_missing_animation(self):
         self.valid()
         f=self.root/"bundle";f.write_bytes(b"test")

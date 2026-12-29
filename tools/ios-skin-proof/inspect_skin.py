@@ -55,6 +55,12 @@ def bundle_summary(raw, skin):
             actual = target.type.name
         refs.append({"path":name, "expected":want, "actual":actual, "valid":actual == want})
     meshes, textures, renderers = [], [], []
+    shaders = []
+    for obj in objects:
+        if obj.type.name == 'Shader':
+            data = obj.read()
+            name = getattr(getattr(data,'m_ParsedForm',None),'m_Name',None) or getattr(data,'m_Name',None)
+            if name: shaders.append(name)
     for obj in objects:
         typ = obj.type.name
         if typ not in {"Mesh", "Texture2D", "SkinnedMeshRenderer"}:
@@ -68,7 +74,7 @@ def bundle_summary(raw, skin):
             renderers.append({"bones":len(x.m_Bones),"materials":len(x.m_Materials)})
     return {"unity_version":str(bundles[0].assets_file.unity_version),
             "target_platform":platform,"target":PLATFORMS.get(platform,"unknown"),
-            "objects":dict(sorted(counts.items())), "references":refs,
+            "objects":dict(sorted(counts.items())), "shaders":sorted(set(shaders)), "references":refs,
             "meshes":meshes,"textures":textures,"skinned_renderers":renderers,
             "requires_platform_rebuild":platform != 9,
             "all_references_resolved":all(r["valid"] for r in refs)}
