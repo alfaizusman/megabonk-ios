@@ -1,0 +1,153 @@
+name: Convert Skin for iOS
+
+# Visual soloSkin packages only. No game files or Windows DLL mods are needed.
+# Supply a ZIP you are authorized to convert via your own private input link.
+"on":
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: Optional exact .custom.json path (blank converts all compatible skin variants)
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  convert-skins:
+    name: Convert skin-only Unity bundles for iOS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SOURCE_SHA: 48b5a4ad64d5bbafe641b81ddb71686a4bd83e23
+      SKIN_MANIFEST: ${{ inputs.manifest }}
+    steps:
+      - name: Fetch pinned skin converter source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q skin-source
+          git -C skin-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C skin-source sparse-checkout init --cone
+          git -C skin-source sparse-checkout set tools/ios-skin
+          git -C skin-source fetch --depth 1 --filter=blob:none origin "$SOURCE_SHA"
+          git -C skin-source checkout -q --detach FETCH_HEAD
+          test "$(git -C skin-source rev-parse HEAD)" = "$SOURCE_SHA"
+          test -f skin-source/tools/ios-skin/convert_batch.py
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install and test converter
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -r skin-source/tools/ios-skin/requirements.txt
+          cd skin-source/tools/ios-skin
+          python -m unittest -v test_skin_proof.py test_convert_batch.py
+
+      - name: Download and plan the user-supplied skin-only ZIP
+        env:
+          SKIN_ZIP_URL: ${{ secrets.SKIN_ZIP_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$SKIN_ZIP_URL" ]; then
+            echo "::error::Set SKIN_ZIP_URL to your authorized direct-download skin ZIP link."
+            exit 1
+          fi
+          mkdir -p skin-input
+          curl --fail --silent --show-error --location --retry 2 --max-time 600 \
+            --max-filesize 134217728 --proto '=https' --proto-redir '=https' \
+            -o skin-input/skin.zip "$SKIN_ZIP_URL"
+          python skin-source/tools/ios-skin/convert_batch.py skin-input/skin.zip \
+            --manifest "$SKIN_MANIFEST" --plan-only
+
+      - name: Install AssetRipper 2.0.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o assetripper.tar.xz \
+            https://github.com/AssetRipper/AssetRipper/releases/download/2.0.0/AssetRipper_linux_x64.tar.xz
+          printf '%s  assetripper.tar.xz\n' 6f5d4352d36795b944243eb3ec790ec37dbca6d6756e52605bc8616e042d384e | sha256sum -c -
+          mkdir -p assetripper
+          tar -xJf assetripper.tar.xz -C assetripper
+          EXE="$(find assetripper -maxdepth 3 -type f -name AssetRipper.GUI.Free -print -quit)"
+          test -n "$EXE"
+          chmod +x "$EXE"
+          echo "RIPPER_EXE=$PWD/$EXE" >> "$GITHUB_ENV"
+          "$EXE" --version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install unity-cli
+        run: npm install -g @rage-against-the-pixel/unity-cli
+
+      - name: Cache Ubuntu 24.04 Unity editor
+        uses: actions/cache@v4
+        with:
+          path: ~/Unity
+          key: unity-editor-linux-24.04-2023.2.22f1-ios-proof-v1
+
+      - name: Install Unity iOS build support
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libxml2 xvfb xauth libgl1-mesa-dri
+          unity-cli setup-unity --unity-version 2023.2.22f1 --changeset 6b19bf4f8115 --modules ios --allow-security-alert
+          UNITY_EXE="$(find "$HOME/Unity" /opt/Unity /opt/unity -type f -path '*/Editor/Unity' -print -quit 2>/dev/null || true)"
+          test -x "$UNITY_EXE"
+          echo "UNITY_EXE=$UNITY_EXE" >> "$GITHUB_ENV"
+          ldd "$UNITY_EXE" > /tmp/skin-unity-deps.txt
+          if grep -F 'not found' /tmp/skin-unity-deps.txt; then
+            echo "::error::Unity editor runtime library missing"
+            exit 1
+          fi
+
+      - name: Activate Unity Personal license
+        id: license
+        env:
+          UNITY_USERNAME: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: unity-cli activate-license --license personal
+
+      - name: Convert selected skin variants to iOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          xvfb-run -a python -u skin-source/tools/ios-skin/convert_batch.py skin-input/skin.zip \
+            --manifest "$SKIN_MANIFEST" --assetripper "$RIPPER_EXE" --unity "$UNITY_EXE" --work "$PWD/skin-work"
+
+      - name: Show Unity error if conversion failed
+        if: failure()
+        shell: bash
+        run: |
+          if [ -d skin-work ]; then
+            find skin-work -name unity.log -type f -print0 | while IFS= read -r -d '' log; do
+              echo "=== Unity conversion diagnostics ==="
+              tail -n 100 "$log" | sed -E 's#https?://[^[:space:]]+#[URL redacted]#g'
+            done
+          fi
+
+      - name: Upload converted skin ZIPs
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Converted-iOS-skins
+          path: skin-work/output/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Return Unity license
+        if: always() && steps.license.outcome == 'success'
+        run: unity-cli return-license --license personal || true
+
+      - name: Remove temporary inputs and recovered assets
+        if: always()
+        shell: bash
+        run: rm -rf skin-input skin-work assetripper assetripper.tar.xz

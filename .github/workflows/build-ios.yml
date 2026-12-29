@@ -42,6 +42,23 @@ jobs:
             python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r.get("private") is True and r.get("visibility")=="private" else 1)' ||
             { echo "::error::Could not confirm repository is currently private. Stopping."; exit 1; }
 
+      - name: Fetch isolated runtime skin source
+        run: |
+          set -euo pipefail
+          dst="$RUNNER_TEMP/megabonk-skin-runtime"
+          git init -q "$dst"
+          git -C "$dst" remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C "$dst" sparse-checkout init --cone
+          git -C "$dst" sparse-checkout set tools/ios-skin/runtime
+          git -C "$dst" fetch --depth 1 --filter=blob:none origin 48b5a4ad64d5bbafe641b81ddb71686a4bd83e23
+          git -C "$dst" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$dst" rev-parse HEAD)" = "48b5a4ad64d5bbafe641b81ddb71686a4bd83e23"
+          if [ "$RUNNER_OS" = macOS ]; then
+            sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+            xcrun --sdk iphoneos clang++ -fobjc-arc -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" "$dst/tools/ios-skin/runtime/IosSkinPicker.mm"
+          fi
+
+
       - name: Check game ZIP secret and disk
         env:
           GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
@@ -1604,6 +1621,17 @@ jobs:
           python3 "$RUNNER_TEMP/megabonk-polish/apply_polish.py" work/workspace/Assets "$RUNNER_TEMP/megabonk-polish"
 
 
+      - name: Apply and validate runtime skin loader and Files picker
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/megabonk-skin-runtime/tools/ios-skin/runtime"
+          renderer="$(find work/workspace/Assets/Scripts -type f -name PlayerRenderer.cs)"
+          test -f "$renderer"
+          python3 "$src/test_runtime_patch.py" "$renderer" -v
+          python3 "$src/apply_runtime_patch.py" "$(dirname "$renderer")" --assets "$PWD/work/workspace/Assets"
+          echo "IOS_RUNTIME_SKIN_SOURCE_OK"
+
+
       - name: Setup .NET for desktop integration cleanup
         uses: actions/setup-dotnet@v4
         with:
@@ -1860,6 +1888,23 @@ jobs:
           esac
           echo "HOST_ARCH=$host" >> "$GITHUB_ENV"
           echo "Host architecture: $host; iOS target: arm64"
+
+      - name: Fetch isolated runtime skin source
+        run: |
+          set -euo pipefail
+          dst="$RUNNER_TEMP/megabonk-skin-runtime"
+          git init -q "$dst"
+          git -C "$dst" remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C "$dst" sparse-checkout init --cone
+          git -C "$dst" sparse-checkout set tools/ios-skin/runtime
+          git -C "$dst" fetch --depth 1 --filter=blob:none origin 48b5a4ad64d5bbafe641b81ddb71686a4bd83e23
+          git -C "$dst" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$dst" rev-parse HEAD)" = "48b5a4ad64d5bbafe641b81ddb71686a4bd83e23"
+          if [ "$RUNNER_OS" = macOS ]; then
+            sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+            xcrun --sdk iphoneos clang++ -fobjc-arc -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" "$dst/tools/ios-skin/runtime/IosSkinPicker.mm"
+          fi
+
 
       - name: Check native controller and haptic bridge with iPhone SDK
         run: |
@@ -3569,6 +3614,17 @@ jobs:
           }
           POLISH_SOURCE_EOF
           python3 "$RUNNER_TEMP/megabonk-polish/apply_polish.py" work/workspace/Assets "$RUNNER_TEMP/megabonk-polish"
+
+
+      - name: Apply and validate runtime skin loader and Files picker
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/megabonk-skin-runtime/tools/ios-skin/runtime"
+          renderer="$(find work/workspace/Assets/Scripts -type f -name PlayerRenderer.cs)"
+          test -f "$renderer"
+          python3 "$src/test_runtime_patch.py" "$renderer" -v
+          python3 "$src/apply_runtime_patch.py" "$(dirname "$renderer")" --assets "$PWD/work/workspace/Assets"
+          echo "IOS_RUNTIME_SKIN_SOURCE_OK"
 
 
       - name: Setup .NET for desktop integration cleanup
