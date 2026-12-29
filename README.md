@@ -9,65 +9,195 @@
 
 **An unofficial native iOS port of Megabonk, built on [OpenBonk](https://github.com/martin2844/OpenBonk).**
 
-[Project Status](#project-status) · [Features](#features) · [Architecture](#architecture) · [Credits](#credits)
+[Overview](#overview) · [Status](#project-status) · [Features](#features) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Credits](#credits)
 
 </div>
 
 ---
+
+## Overview
+
+Megabonk iOS is a community project adapting the Unity-based PC game to Apple's mobile platform. Rather than running the original Windows executable through a compatibility layer, the project reconstructs a Unity workspace from a compatible PC copy and builds an iOS application targeting ARM64 with Metal rendering.
+
+The work builds on OpenBonk's original reconstruction tooling and Android groundwork, extending the approach to iOS-specific rendering, input, settings, game initialization and the native build process.
+
+The aim is to retain the original game's gameplay and visual identity while making it comfortable to play on a touchscreen.
 
 ## Project status
 
 > **First playable milestone — December 29, 2026**  
 > Megabonk **1.0.69** successfully reached active Forest gameplay on an iPhone 15.
 
-The port supports menu navigation, character selection, procedural terrain, combat and touch controls. Two on-device Forest starts completed without logged errors. The project is still in development; full-game and wider device compatibility have not yet been verified.
+The current build progresses from startup through the main menu and character selection into a generated world, including combat, enemies, the HUD and on-screen controls. Two on-device Forest starts completed without logged errors.
+
+This is a meaningful development milestone, not a claim that every level, character, boss or iOS device is fully supported.
 
 ## Features
 
-| | Feature | Status |
-| :---: | :--- | :--- |
-| ✅ | Startup, main menu and localization | Working |
-| ✅ | Touch input and on-screen controls | Working |
-| ✅ | Forest terrain, enemies, HUD and combat | Verified on iPhone |
-| ✅ | Resolution, audio and effects settings | Available |
-| 🔬 | Other maps, bosses and longer sessions | Further testing needed |
+| Feature | Status |
+| :--- | :--- |
+| Main menu and localization | ✅ Working |
+| Character selection | ✅ Working |
+| Native touch input and on-screen controls | ✅ Working |
+| Procedural Forest terrain | ✅ Verified on iPhone |
+| Enemies, combat, health and HUD | ✅ Observed in gameplay |
+| Resolution and video settings | ✅ Available |
+| Audio and effects settings | ✅ Available |
+| Additional maps and boss encounters | 🔬 Testing pending |
+| Extended sessions and device coverage | 🔬 Testing pending |
 
-<details>
-<summary><strong>Known limitations</strong></summary>
+### Mobile input
 
-- Wider device and iOS version compatibility has not yet been tested.
-- A nonfatal controller settings warning remains.
-- Only the first playable Forest milestone has been verified, not the entire game.
+The iOS adaptation enables touch-based menu navigation and brings the existing mobile control layout to iPhone. Gameplay displays movement and camera sticks, action buttons and control-layout editing. Further testing is needed to validate every action, controller combination and edge case.
 
-</details>
+### Graphics and settings
+
+The mobile build includes resolution choices, a lower-performance rendering option and separate settings for audio and visual effects. The rendering path uses Metal on iOS.
+
+The project prioritizes correct game behavior before fine-tuning performance. Frame rate, heat, battery life and peak memory consumption can vary substantially with device, resolution and scene complexity.
+
+## Compatibility
+
+| Component | Current target / validation |
+| :--- | :--- |
+| Game version | Megabonk 1.0.69 |
+| Input source | Compatible Windows Steam game files |
+| Engine | Unity 2023.2.22f1 |
+| Application architecture | ARM64 |
+| Graphics API | Metal |
+| Build tools | Unity iOS export and Xcode |
+| Device verified | iPhone 15 |
+| Other devices and OS versions | Not yet verified |
+
+The build environment targets iOS 15 or newer, but the minimum deployment setting alone does not establish that the game will run correctly on every device meeting that requirement.
 
 ## Architecture
 
 ```text
-Compatible PC game files
-          ↓
-Unity workspace reconstruction
-          ↓
-iOS platform adaptation
-          ↓
-Linux preflight & gameplay validation
-          ↓
-Unity iOS export + Xcode
-          ↓
-ARM64 iOS application
+      Compatible PC game files
+                  │
+                  ▼
+        Full IL2CPP input audit
+                  │
+                  ▼
+      Unity workspace reconstruction
+                  │
+                  ▼
+      Asset reference & localization repair
+                  │
+                  ▼
+         iOS platform adaptation
+                  │
+                  ▼
+       Linux preflight & gameplay checks
+                  │
+                  ▼
+        Unity iOS export + Xcode
+                  │
+                  ▼
+          ARM64 iOS application
 ```
 
-The pipeline restores serialized asset references and adapts platform-specific systems for iOS. Linux smoke tests catch gameplay initialization problems before the macOS build stage.
+### 1. Input verification
 
-This repository contains upstream-derived source, tools and research. The iOS build pipeline is maintained separately. Inherited Android documentation is not an iOS installation guide.
+The reconstruction depends on the complete, matching PC input rather than the asset data directory alone. File inventories and hashes are checked before the more expensive build stages. The game's IL2CPP assembly is essential for recovering serialized script and component references correctly.
 
-## Requirements
+### 2. Workspace reconstruction
+
+OpenBonk's extraction and assembly tools form the foundation of the recovered Unity project. The iOS pipeline restores missing serialized references, rebuilds localization data and prepares the workspace for the target platform.
+
+### 3. iOS adaptation
+
+Platform-specific initialization, touch input, graphics settings and menu behavior are adapted for Apple's mobile environment. Native Windows-only integrations are handled separately where they would otherwise block an iOS build.
+
+### 4. Gameplay validation
+
+A Linux smoke test opens the reconstructed game in Unity Play Mode and checks startup, settings, map generation, portal creation, the player and enemy spawning. This helps catch game-level failures without spending a macOS build runner on each attempt.
+
+### 5. Native compilation
+
+Unity exports an Xcode project, which is compiled for ARM64 iOS. The macOS build host can be Apple Silicon or Intel; the target application architecture remains ARM64. Actual device testing is still essential because an editor smoke test cannot validate iPhone touch behavior, Metal rendering or memory pressure.
+
+## Development milestones
+
+| Milestone | Result |
+| :--- | :--- |
+| Complete IL2CPP input recovery | Restored missing manager and menu references |
+| Localization rebuild | Recovered locale assets and string tables |
+| Native iOS build | Produced a working ARM64 application |
+| Mobile input and presentation | Enabled touch menus and improved visual presentation |
+| Settings recovery | Restored mobile resolution, audio and effects options |
+| Map initialization | Adapted the gameplay startup path for iOS |
+| Terrain reference repair | Recovered eight original procedural terrain prefab bindings |
+| Linux validation | Two Forest smoke runs completed without errors |
+| iPhone validation | Two successful Forest launches and active combat |
+
+The development process deliberately separates build failures from runtime problems. Reproducing an issue, examining logs and validating targeted changes are preferred over speculative fixes.
+
+## Repository structure
+
+```text
+megabonk-ios/
+├── .github/       # Source-side checks and inherited workflows
+├── unity/         # Unity source and overlay components
+├── tools/         # Export, reconstruction and validation tooling
+├── native/        # Native and platform-specific components
+├── ios-proof/     # iOS proof-of-concept work
+├── docs/          # Documentation and project assets
+├── research/      # Technical investigations
+├── mods/          # Inherited mod-related tooling
+└── third_party/   # Third-party components
+```
+
+This source tree includes inherited OpenBonk Android tools, documentation and research. They are retained as useful technical references, not presented as iOS installation instructions. The dedicated iOS build pipeline is maintained separately.
+
+## Build requirements and availability
+
+Development requires:
 
 - A compatible, legally obtained Steam copy of Megabonk.
-- Unity and Xcode for development.
-- An iOS device for runtime testing.
+- Matching game data and Windows IL2CPP files from the same game version.
+- Unity with iOS build support, Xcode and a suitable development environment.
+- An iOS device for runtime validation.
 
-**Availability:** This is a development project and source showcase, not a public executable release. No original game files or downloadable IPA are included.
+**No original game files or downloadable game IPA are provided by this repository.** It is a source and development showcase. A complete public build or installation guide is not available at this milestone.
+
+## Testing and known limitations
+
+| Validation | Result |
+| :--- | :--- |
+| Linux input and asset reference checks | Passed |
+| Linux Forest gameplay smoke test | Passed twice |
+| Device startup and menu navigation | Passed |
+| Device Forest generation and portal completion | Passed twice |
+| Device combat and HUD | Observed |
+
+One known nonfatal controller settings warning remains. Further verification is needed for all maps, boss encounters, long sessions, save persistence, controller behavior and compatibility across devices.
+
+## Roadmap
+
+- [x] Recover a complete Unity workspace from compatible game files.
+- [x] Get the native iOS build to launch.
+- [x] Restore localization, main menu and character selection.
+- [x] Enable touch controls and mobile settings.
+- [x] Fix procedural Forest map generation.
+- [x] Verify active gameplay on an iPhone.
+- [ ] Test additional maps, stages, characters and bosses.
+- [ ] Validate progression, saving and longer gameplay sessions.
+- [ ] Test across more iPhone and iPad models.
+- [ ] Benchmark memory use, graphics settings and frame-rate stability.
+- [ ] Improve platform-specific polish and documentation.
+
+## Reporting issues
+
+When reporting a reproducible problem with a development build, include:
+
+- Device model, iOS version and game version.
+- What happened and what you expected to happen.
+- Steps to reproduce, including the map or character if relevant.
+- Relevant error messages or sanitized crash-log excerpts.
+
+Please do not attach game archives, proprietary binaries, private download links or credentials to public issues.
 
 ## Credits
 
@@ -76,6 +206,8 @@ This repository contains upstream-derived source, tools and research. The iOS bu
 | [OpenBonk](https://github.com/martin2844/OpenBonk) · Martin and contributors | Original reconstruction tools and Android groundwork |
 | vedinad | Original Megabonk game |
 | [Alfaiz Usman](https://github.com/alfaizusman) | iOS adaptation, build pipeline and testing |
+
+This project would not be possible without the original work on Megabonk and OpenBonk.
 
 ---
 
