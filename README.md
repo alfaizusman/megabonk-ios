@@ -149,7 +149,7 @@ megabonk-ios/
 └── third_party/   # Third-party components
 ```
 
-This source tree includes inherited OpenBonk Android tools, documentation and research. They are retained as useful technical references, not presented as iOS installation instructions. The dedicated iOS build pipeline is maintained separately.
+This source tree includes inherited OpenBonk Android tools, documentation and research. They are retained as useful technical references, not presented as iOS installation instructions. The personal iOS builder is provided as a self-contained workflow; experimental build and diagnostic work remains separate.
 
 ## Build requirements and availability
 
@@ -160,7 +160,11 @@ Development requires:
 - Unity with iOS build support, Xcode and a suitable development environment.
 - An iOS device for runtime validation.
 
-**No original game files or downloadable game IPA are provided by this repository.** It is a source and development showcase. A complete public build or installation guide is not available at this milestone.
+**Build your own IPA using GitHub Actions:** [Personal build guide](docs/BUILD_IOS.md) · [Download the workflow](.github/workflows/build-ios.yml).
+
+The workflow uses the verified iOS build pipeline with an Intel macOS runner option and ARM64 fallback. It requires the matching game files from your own compatible Steam copy, stored privately, and produces an IPA for your personal use. It refuses to build in a public repository; the finished IPA stays in that private repository's Actions artifacts.
+
+**No original game files or downloadable game IPA are provided by this repository.** The standalone on-device data importer is still experimental. The current build method reconstructs and compiles the game for iOS using the owner's supplied files.
 
 ## Testing and known limitations
 
@@ -186,6 +190,9 @@ One known nonfatal controller settings warning remains. Further verification is 
 - [ ] Validate progression, saving and longer gameplay sessions.
 - [ ] Test across more iPhone and iPad models.
 - [ ] Benchmark memory use, graphics settings and frame-rate stability.
+- [x] Provide a private-repository personal build workflow template.
+- [ ] Validate a fresh end-to-end personal build using that template.
+- [ ] Research a standalone on-device Windows-file importer.
 - [ ] Improve platform-specific polish and documentation.
 
 ## Reporting issues
