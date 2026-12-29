@@ -48,7 +48,7 @@ This is a meaningful development milestone, not a claim that every level, charac
 
 ### Mobile input
 
-The iOS adaptation enables touch-based menu navigation and brings the existing mobile control layout to iPhone. Gameplay displays movement and camera sticks, action buttons and control-layout editing. Further testing is needed to validate every action, controller combination and edge case.
+The iOS adaptation enables touch-based menu navigation and brings the existing mobile control layout to iPhone. Gameplay displays movement and camera sticks, action buttons and control-layout editing. See the [iOS controls guide](docs/CONTROLS_IOS.md) for the observed mobile layout and on-device test checklist. Further testing is needed to validate every action, controller combination and edge case.
 
 ### Graphics and settings
 
@@ -143,13 +143,11 @@ megabonk-ios/
 ├── tools/         # Export, reconstruction and validation tooling
 ├── native/        # Native and platform-specific components
 ├── ios-proof/     # iOS proof-of-concept work
-├── docs/          # Documentation and project assets
-├── research/      # Technical investigations
-├── mods/          # Inherited mod-related tooling
+├── docs/          # iOS build and controls documentation
 └── third_party/   # Third-party components
 ```
 
-This source tree includes inherited OpenBonk Android tools, documentation and research. They are retained as useful technical references, not presented as iOS installation instructions. The personal iOS builder is provided as a self-contained workflow; experimental build and diagnostic work remains separate.
+The main branch focuses on the iOS adaptation and its reconstruction dependencies. The inherited Android release workflow, Android installation documentation, research inventories, mod examples and update files are preserved on the [OpenBonk inherited archive branch](https://github.com/alfaizusman/megabonk-ios/tree/archive/openbonk-inherited), not removed from project history. For generic Unity porting diagnostics and reusable templates, see [UnityForge](https://github.com/alfaizusman/UnityForge). The existing iOS workflow still uses its pinned reconstruction source.
 
 ## Build requirements and availability
 

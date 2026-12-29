@@ -1,21 +1,22 @@
-name: Player feedback
-description: Report a problem or suggest an improvement for OpenBonk.
-title: "[Feedback] "
+name: iOS player feedback
+description: Report a bug or suggest an improvement for Megabonk iOS.
+title: "[iOS] "
 labels: []
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping improve OpenBonk! Please don't attach Steam files, save data, account details, or other private information. Reports are public.
+        Thanks for helping improve Megabonk iOS. Please do not attach game files, credentials, save data, private links or other personal information.
   - type: dropdown
     id: category
     attributes:
-      label: What kind of feedback is this?
+      label: Category
       options:
-        - Bug or crash
-        - Controls or camera
-        - Performance
-        - Mods or launcher
+        - Startup or crash
+        - Touch or controller controls
+        - Graphics or performance
+        - Gameplay or progression
+        - Installation or signing
         - Suggestion
         - Other
     validations:
@@ -23,32 +24,27 @@ body:
   - type: textarea
     id: description
     attributes:
-      label: What happened or what would you like to see?
-      description: Include the steps to reproduce the problem if you can.
+      label: What happened?
+      description: Include what you expected and the steps to reproduce it.
     validations:
       required: true
   - type: input
     id: device
     attributes:
-      label: Device and Android version
-      placeholder: e.g. Samsung Galaxy A73, Android 14
+      label: Device and iOS version
+      placeholder: e.g. iPhone 15, iOS 27.2
   - type: input
     id: version
     attributes:
-      label: OpenBonk version
-      description: Exact version from the launcher or release filename; avoid “latest”.
+      label: Game version and build identifier
+      description: Include the exact game version and workflow run or commit if known.
   - type: textarea
-    id: installation
+    id: input
     attributes:
-      label: Installation error details (if applicable)
-      description: Full installer error, APK filename and download URL, and whether this is a first install or an update. Do not uninstall an existing app before exporting your profile.
+      label: Input details (if relevant)
+      description: Touch or controller model, affected buttons, menu vs gameplay, and orientation.
   - type: textarea
-    id: controller
+    id: logs
     attributes:
-      label: Controller or mouse details (if applicable)
-      description: Controller model/mode, which sticks or buttons fail, menu versus gameplay behavior, and whether a mapping overlay or DeX is active.
-  - type: textarea
-    id: extra
-    attributes:
-      label: Anything else?
-      description: Screenshots or logs can help, but check them for private information before sharing.
+      label: Sanitized logs or extra details
+      description: Include the first error or crash stack and relevant installation method. Remove all private data.
