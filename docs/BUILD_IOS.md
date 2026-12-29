@@ -37,7 +37,7 @@ Use your own authorized Unity account/license. Do not paste credentials in workf
 ## 4. Run the builder
 
 1. Open **Actions → Build Megabonk iOS (private) → Run workflow**.
-2. Select `main` and choose `macos-26-intel` (default), or `macos-latest` for the ARM runner.
+2. Select `main` and choose `macos-latest` (default, device-proven ARM build), or `macos-26-intel` for the Intel runner.
 3. Wait for the Linux full-input preflight, native Unity iOS export and Xcode compilation.
 
 The host can be Intel or ARM, but the exported app always targets **ARM64 iOS**. GitHub runner queue times are separate from actual compilation time. A failed input preflight avoids wasting a Mac build.

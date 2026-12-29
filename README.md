@@ -162,7 +162,7 @@ Development requires:
 
 **Build your own IPA using GitHub Actions:** [Personal build guide](docs/BUILD_IOS.md) · [Download the workflow](.github/workflows/build-ios.yml).
 
-The workflow uses the verified iOS build pipeline with an Intel macOS runner option and ARM64 fallback. It requires the matching game files from your own compatible Steam copy, stored privately, and produces an IPA for your personal use. It refuses to build in a public repository; the finished IPA stays in that private repository's Actions artifacts.
+The workflow uses the verified iOS build pipeline with the device-proven ARM macOS runner as default and Intel as an alternative. It requires the matching game files from your own compatible Steam copy, stored privately, and produces an IPA for your personal use. It refuses to build in a public repository; the finished IPA stays in that private repository's Actions artifacts.
 
 **No original game files or downloadable game IPA are provided by this repository.** The standalone on-device data importer is still experimental. The current build method reconstructs and compiles the game for iOS using the owner's supplied files.
 
