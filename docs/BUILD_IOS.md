@@ -12,14 +12,23 @@ Open [build-ios.yml](../.github/workflows/build-ios.yml), choose Raw to copy its
 
 This builder targets the compatible Windows Steam **Megabonk 1.0.69** input. Steam → Megabonk → Properties → Installed Files → Browse opens the game folder. The exact pinned game data is validated before an expensive build.
 
-Create two ZIPs from the same original installation:
+Create **one ZIP of the entire Megabonk folder**, without separating the data directory from the Windows root files:
 
-| ZIP | Contents |
-| --- | --- |
-| Game data | The entire `Megabonk_Data` folder, including IL2CPP metadata and StreamingAssets |
-| Windows root files | `GameAssembly.dll`, `Megabonk.exe`, `UnityPlayer.dll`, `baselib.dll`, `UnityCrashHandler64.exe` and the `D3D12` folder if present |
+```text
+Megabonk.zip
+└── Megabonk/
+    ├── Megabonk_Data/
+    ├── GameAssembly.dll
+    ├── Megabonk.exe
+    ├── UnityPlayer.dll
+    ├── baselib.dll
+    ├── UnityCrashHandler64.exe
+    └── D3D12/             # if present
+```
 
-Keep these files private. Do not commit either ZIP or any game files to the repository. Store your own uploaded archives in an authorized private file service accessible to your runner using short-lived, private direct-download credentials. The URLs must return the ZIP bytes directly and must remain valid for the entire run, including runner queue time. Do not use public game-download sites or share download credentials.
+The ZIP may contain the outer `Megabonk` folder or its contents at the ZIP root. Keep the Windows binaries and `Megabonk_Data` together and from the same installation.
+
+Keep this archive private. Do not commit the ZIP or any game files to the repository. Store your own uploaded archive in an authorized private file service accessible to your runner using short-lived, private direct-download credentials. The URL must return the ZIP bytes directly and remain valid for the entire run, including runner queue time. Do not use public game-download sites or share download credentials.
 
 ## 3. Set your repository secrets
 
@@ -27,8 +36,7 @@ Open the private repository's **Settings → Secrets and variables → Actions �
 
 | Secret | Value |
 | --- | --- |
-| `GAME_DATA_URL` | Authorized private direct-download URL for your data ZIP |
-| `GAME_ASSEMBLY_URL` | Authorized private direct-download URL for your Windows root ZIP |
+| `GAME_ZIP_URL` | Authorized private direct-download URL for the complete game-folder ZIP |
 | `UNITY_EMAIL` | Your Unity account email |
 | `UNITY_PASSWORD` | Your Unity account password |
 
@@ -50,8 +58,8 @@ Keep the repository private, do not publish or redistribute the IPA, and delete 
 
 ## Troubleshooting
 
-- **Input hash mismatch:** Check that the two archives are from the exact same compatible game version.
-- **Missing Windows root files:** Include the matching executables and IL2CPP assembly; the Data folder alone is not enough for reliable reconstruction.
+- **Input hash mismatch:** Check that all files in the single ZIP are from the exact same compatible game version.
+- **Missing Windows root files:** ZIP the entire game folder, including the matching executables and IL2CPP assembly. The Data folder alone is not enough for reliable reconstruction.
 - **Missing Unity credentials or license error:** Check your private repository secrets and Unity account.
 - **Waiting for a runner:** Try the alternate Mac runner option. Do not cancel a healthy build merely to switch hosts.
 - **Runtime issue:** Test the game on device. Report the build step, device/iOS version, reproduction and sanitized logs. Never attach private URLs, credentials, or proprietary game archives.

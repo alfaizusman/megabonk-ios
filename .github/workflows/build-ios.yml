@@ -42,20 +42,15 @@ jobs:
             python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r.get("private") is True and r.get("visibility")=="private" else 1)' ||
             { echo "::error::Could not confirm repository is currently private. Stopping."; exit 1; }
 
-      - name: Check data secret and disk
+      - name: Check game ZIP secret and disk
         env:
-          GAME_DATA_URL: ${{ secrets.GAME_DATA_URL }}
-          GAME_ASSEMBLY_URL: ${{ secrets.GAME_ASSEMBLY_URL }}
+          GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
         run: |
-          if [ -z "$GAME_ASSEMBLY_URL" ]; then
-            echo "::error::Missing repository secret: GAME_ASSEMBLY_URL"
+          if [ -z "$GAME_ZIP_URL" ]; then
+            echo "::error::Missing repository secret: GAME_ZIP_URL"
             exit 1
           fi
-          if [ -z "$GAME_DATA_URL" ]; then
-            echo "::error::Missing repository secret: GAME_DATA_URL"
-            exit 1
-          fi
-          echo "GAME_DATA_URL secret is present."
+          echo "GAME_ZIP_URL secret is present."
           df -h . | tail -n 1
 
       - name: Get OpenBonk tools and overlay from public repo
@@ -73,34 +68,128 @@ jobs:
           test -d openbonk-src/unity/OpenBonk/Assets/Scripts
           echo "OpenBonk tools and overlay found."
 
-      - name: Download and unzip game data
+      - name: Download and extract full game ZIP
         env:
-          GAME_DATA_URL: ${{ secrets.GAME_DATA_URL }}
+          GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
         run: |
+          set -euo pipefail
           mkdir -p data
-          # The URL itself is never echoed (secret, masked by GitHub too).
-          curl -L --fail --retry 3 -o data/game-data.zip "$GAME_DATA_URL"
-          ls -lh data/game-data.zip
-          if ! unzip -tq data/game-data.zip > /dev/null; then
-            echo "::error::Downloaded file is not a valid zip. GAME_DATA_URL must be a direct download link."
-            exit 1
-          fi
-          mkdir -p data/extracted
-          unzip -q data/game-data.zip -d data/extracted
-          if [ -d data/extracted/Megabonk_Data ]; then
-            DATA_DIR=data/extracted/Megabonk_Data
-          elif [ -f data/extracted/globalgamemanagers.assets ]; then
-            DATA_DIR=data/extracted
-          else
-            DATA_DIR=$(find data/extracted -maxdepth 3 -type d -name Megabonk_Data -print -quit)
-          fi
-          if [ -z "$DATA_DIR" ] || [ ! -f "$DATA_DIR/globalgamemanagers.assets" ]; then
-            echo "::error::Megabonk_Data/globalgamemanagers.assets not found in zip."
-            find data/extracted -maxdepth 2 | head -n 50 || true
-            exit 1
-          fi
-          echo "DATA_DIR=$DATA_DIR" >> "$GITHUB_ENV"
-          echo "Data files: $(find "$DATA_DIR" -type f | wc -l), size: $(du -sh "$DATA_DIR" | cut -f1)"
+          # Authorized private direct-download URL. Never echo credentials.
+          curl -fsSL --retry 3 --max-filesize 2147483648 -o data/game.zip "$GAME_ZIP_URL"
+          python3 - <<'PY'
+          """Extract only the relevant files from one user-supplied game folder ZIP."""
+          import os
+          from pathlib import Path
+          import shutil
+          import stat
+          import zipfile
+          
+          ROOT_FILES = {
+              "gameassembly.dll": "GameAssembly.dll",
+              "megabonk.exe": "Megabonk.exe",
+              "unityplayer.dll": "UnityPlayer.dll",
+              "baselib.dll": "baselib.dll",
+              "unitycrashhandler64.exe": "UnityCrashHandler64.exe",
+          }
+          REQUIRED = {"GameAssembly.dll", "Megabonk.exe", "UnityPlayer.dll"}
+          DATA = Path("data/extracted/Megabonk_Data")
+          GAME = Path("work/game")
+          MAX_ZIP = 2 * 1024**3
+          MAX_UNPACKED = 4 * 1024**3
+          
+          def fail(message):
+              raise SystemExit("INPUT_FAILED: " + message)
+          
+          def extract(archive):
+              if archive.stat().st_size > MAX_ZIP:
+                  fail("game ZIP exceeds 2 GiB limit")
+              if DATA.exists() or GAME.exists():
+                  fail("expected a fresh extraction workspace")
+              with zipfile.ZipFile(archive) as z:
+                  if len(z.infolist()) > 10000:
+                      fail("too many ZIP entries")
+                  entries = []
+                  seen = set()
+                  total = 0
+                  for info in z.infolist():
+                      raw = info.filename.replace(chr(92), "/")
+                      parts = tuple(raw.rstrip("/").split("/"))
+                      if (raw.startswith("/") or any(x in ("", ".", "..") or ":" in x or any(ord(c)<32 for c in x) for x in parts)):
+                          fail("unsafe archive entry")
+                      if any(x == "__MACOSX" or x == ".DS_Store" or x.startswith("._") for x in parts):
+                          continue
+                      mode = stat.S_IFMT(info.external_attr >> 16)
+                      if info.flag_bits & 1 or mode not in (0, stat.S_IFREG, stat.S_IFDIR):
+                          fail("encrypted or unsupported ZIP entry")
+                      if info.is_dir() or raw.endswith("/"):
+                          continue
+                      key = tuple(x.casefold() for x in parts)
+                      if key in seen:
+                          fail("duplicate case-insensitive file path")
+                      seen.add(key)
+                      total += info.file_size
+                      if total > MAX_UNPACKED:
+                          fail("game ZIP exceeds 4 GiB unpacked limit")
+                      entries.append((info, parts))
+                  roots = {parts[:-1] for _, parts in entries if parts[-1].casefold() == "gameassembly.dll"}
+                  roots = {p for p in roots if any(parts[:len(p)] == p and len(parts) > len(p)+1
+                           and parts[len(p)].casefold() == "megabonk_data" for _,parts in entries)}
+                  if len(roots) != 1:
+                      fail("ZIP must contain exactly one Megabonk folder with GameAssembly.dll and Megabonk_Data together")
+                  root = roots.pop()
+                  selected = {}
+                  destination_keys = set()
+                  found = set()
+                  for info, parts in entries:
+                      if parts[:len(root)] != root:
+                          continue
+                      rel = parts[len(root):]
+                      if not rel:
+                          continue
+                      key = rel[0].casefold()
+                      if len(rel) == 1 and key in ROOT_FILES:
+                          target = GAME / ROOT_FILES[key]
+                          found.add(ROOT_FILES[key])
+                      elif len(rel) > 1 and key == "megabonk_data":
+                          target = DATA.joinpath(*rel[1:])
+                      elif len(rel) > 1 and key == "d3d12":
+                          target = (GAME/"D3D12").joinpath(*rel[1:])
+                      else:
+                          continue
+                      target_key = str(target).casefold()
+                      if target_key in destination_keys:
+                          fail("duplicate extracted destination")
+                      destination_keys.add(target_key)
+                      selected[target] = info
+                  if not REQUIRED.issubset(found):
+                      fail("missing Windows root files: " + ", ".join(sorted(REQUIRED-found)))
+                  for required in ("globalgamemanagers.assets","il2cpp_data/Metadata/global-metadata.dat"):
+                      if DATA/required not in selected:
+                          fail("missing Megabonk_Data/" + required)
+                  for target in selected:
+                      if any(str(parent).casefold() in destination_keys for parent in target.parents):
+                          fail("ZIP file/directory collision")
+                  for target, info in selected.items():
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with z.open(info) as src, target.open("xb") as dst:
+                          shutil.copyfileobj(src,dst,1024*1024)
+                      if target.stat().st_size != info.file_size:
+                          fail("extracted size mismatch")
+              for name in sorted(REQUIRED):
+                  with (GAME/name).open("rb") as f:
+                      if f.read(2) != b"MZ":
+                          fail("invalid PE header for "+name)
+                  print(name+" present; bytes="+str((GAME/name).stat().st_size))
+              with (DATA/"il2cpp_data/Metadata/global-metadata.dat").open("rb") as f:
+                  if f.read(4) != bytes.fromhex("af1bb1fa"):
+                      fail("unexpected IL2CPP metadata header")
+              print("FULL_INPUT_READY: one complete Windows game ZIP")
+              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
+                  env.write("DATA_DIR="+str(DATA)+"\n")
+          
+          if __name__ == "__main__":
+              extract(Path("data/game.zip"))
+          PY
 
       - name: Verify Windows pinned inventory (quick re-check)
         run: |
@@ -148,74 +237,6 @@ jobs:
           chmod +x "$EXE"
           echo "RIPPER_EXE=$PWD/$EXE" >> "$GITHUB_ENV"
           "$EXE" --version
-
-      - name: Reconstruct full input and validate IL2CPP prerequisites
-        env:
-          GAME_ASSEMBLY_URL: ${{ secrets.GAME_ASSEMBLY_URL }}
-        run: |
-          set -euo pipefail
-          mkdir -p work/game
-          curl -fsSL --retry 3 -o data/windows-root.zip "$GAME_ASSEMBLY_URL"
-          python3 - <<'PY'
-          from pathlib import Path, PurePosixPath
-          import os, shutil, stat, zipfile
-          zpath = Path("data/windows-root.zip")
-          data = Path(os.environ["DATA_DIR"]).resolve()
-          metadata = data / "il2cpp_data/Metadata/global-metadata.dat"
-          if not metadata.is_file():
-              raise SystemExit("INPUT_FAILED: il2cpp_data/Metadata/global-metadata.dat absent from existing data ZIP")
-          with metadata.open("rb") as f:
-              if f.read(4) != bytes.fromhex("af1bb1fa"):
-                  raise SystemExit("INPUT_FAILED: unexpected IL2CPP metadata header")
-          print("IL2CPP metadata present; header valid")
-          root_files = {"gameassembly.dll": "GameAssembly.dll", "megabonk.exe": "Megabonk.exe",
-                        "unityplayer.dll": "UnityPlayer.dll", "baselib.dll": "baselib.dll",
-                        "unitycrashhandler64.exe": "UnityCrashHandler64.exe"}
-          required = {"gameassembly.dll", "megabonk.exe", "unityplayer.dll"}
-          game = Path("work/game")
-          with zipfile.ZipFile(zpath) as z:
-              # Permit iOS Files' optional wrapper folder. Never extract arbitrary paths.
-              entries = [(i, PurePosixPath(i.filename.replace(chr(92), "/"))) for i in z.infolist() if not i.is_dir()]
-              roots = {p.parent for i, p in entries if p.name.lower() == "gameassembly.dll" and "__MACOSX" not in p.parts}
-              if len(roots) != 1:
-                  raise SystemExit("INPUT_FAILED: expected exactly one GameAssembly.dll folder in root ZIP")
-              parent = roots.pop()
-              seen = set()
-              for info, path in entries:
-                  if path.is_absolute() or ".." in path.parts or any(part == "__MACOSX" or part.startswith("._") for part in path.parts):
-                      continue
-                  if not path.is_relative_to(parent):
-                      continue
-                  rel = path.relative_to(parent)
-                  if len(rel.parts) == 1 and rel.name.lower() in root_files:
-                      key = rel.name.lower()
-                      if key in seen:
-                          raise SystemExit("INPUT_FAILED: duplicate Windows root file")
-                      seen.add(key)
-                      target = game / root_files[key]
-                  elif len(rel.parts) > 1 and rel.parts[0].lower() == "d3d12":
-                      target = game / "D3D12" / Path(*rel.parts[1:])
-                      if target.exists():
-                          raise SystemExit("INPUT_FAILED: duplicate D3D12 entry")
-                  else:
-                      continue
-                  if stat.S_ISLNK(info.external_attr >> 16):
-                      raise SystemExit("INPUT_FAILED: symbolic link in Windows root ZIP")
-                  target.parent.mkdir(parents=True, exist_ok=True)
-                  with z.open(info) as src, target.open("xb") as dst:
-                      shutil.copyfileobj(src, dst)
-              if not required.issubset(seen):
-                  raise SystemExit("INPUT_FAILED: root ZIP did not contain GameAssembly.dll, Megabonk.exe and UnityPlayer.dll")
-          for name in sorted(required):
-              path = game / root_files[name]
-              with path.open("rb") as f:
-                  if f.read(2) != b"MZ":
-                      raise SystemExit("INPUT_FAILED: invalid PE header for " + path.name)
-              print(path.name + " present; bytes=" + str(path.stat().st_size))
-          if not (data / "globalgamemanagers.assets").is_file():
-              raise SystemExit("INPUT_FAILED: missing verified game data")
-          print("FULL_INPUT_READY")
-          PY
 
       - name: Export complete Windows input
         run: |
@@ -1465,13 +1486,12 @@ jobs:
 
       - name: Check secrets and disk
         env:
-          GAME_DATA_URL: ${{ secrets.GAME_DATA_URL }}
-          GAME_ASSEMBLY_URL: ${{ secrets.GAME_ASSEMBLY_URL }}
+          GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: |
           missing=0
-          for name in GAME_DATA_URL GAME_ASSEMBLY_URL UNITY_EMAIL UNITY_PASSWORD; do
+          for name in GAME_ZIP_URL UNITY_EMAIL UNITY_PASSWORD; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing repository secret: $name"
               missing=1
@@ -1499,34 +1519,128 @@ jobs:
           test -d openbonk-src/unity/OpenBonk/Assets/Scripts
           echo "OpenBonk tools and overlay found."
 
-      - name: Download and unzip game data
+      - name: Download and extract full game ZIP
         env:
-          GAME_DATA_URL: ${{ secrets.GAME_DATA_URL }}
+          GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
         run: |
+          set -euo pipefail
           mkdir -p data
-          # The URL itself is never echoed (secret, masked by GitHub too).
-          curl -L --fail --retry 3 -o data/game-data.zip "$GAME_DATA_URL"
-          ls -lh data/game-data.zip
-          if ! unzip -tq data/game-data.zip > /dev/null; then
-            echo "::error::Downloaded file is not a valid zip. GAME_DATA_URL must be a direct download link."
-            exit 1
-          fi
-          mkdir -p data/extracted
-          unzip -q data/game-data.zip -d data/extracted
-          if [ -d data/extracted/Megabonk_Data ]; then
-            DATA_DIR=data/extracted/Megabonk_Data
-          elif [ -f data/extracted/globalgamemanagers.assets ]; then
-            DATA_DIR=data/extracted
-          else
-            DATA_DIR=$(find data/extracted -maxdepth 3 -type d -name Megabonk_Data -print -quit)
-          fi
-          if [ -z "$DATA_DIR" ] || [ ! -f "$DATA_DIR/globalgamemanagers.assets" ]; then
-            echo "::error::Megabonk_Data/globalgamemanagers.assets not found in zip."
-            find data/extracted -maxdepth 2 | head -n 50 || true
-            exit 1
-          fi
-          echo "DATA_DIR=$DATA_DIR" >> "$GITHUB_ENV"
-          echo "Data files: $(find "$DATA_DIR" -type f | wc -l), size: $(du -sh "$DATA_DIR" | cut -f1)"
+          # Authorized private direct-download URL. Never echo credentials.
+          curl -fsSL --retry 3 --max-filesize 2147483648 -o data/game.zip "$GAME_ZIP_URL"
+          python3 - <<'PY'
+          """Extract only the relevant files from one user-supplied game folder ZIP."""
+          import os
+          from pathlib import Path
+          import shutil
+          import stat
+          import zipfile
+          
+          ROOT_FILES = {
+              "gameassembly.dll": "GameAssembly.dll",
+              "megabonk.exe": "Megabonk.exe",
+              "unityplayer.dll": "UnityPlayer.dll",
+              "baselib.dll": "baselib.dll",
+              "unitycrashhandler64.exe": "UnityCrashHandler64.exe",
+          }
+          REQUIRED = {"GameAssembly.dll", "Megabonk.exe", "UnityPlayer.dll"}
+          DATA = Path("data/extracted/Megabonk_Data")
+          GAME = Path("work/game")
+          MAX_ZIP = 2 * 1024**3
+          MAX_UNPACKED = 4 * 1024**3
+          
+          def fail(message):
+              raise SystemExit("INPUT_FAILED: " + message)
+          
+          def extract(archive):
+              if archive.stat().st_size > MAX_ZIP:
+                  fail("game ZIP exceeds 2 GiB limit")
+              if DATA.exists() or GAME.exists():
+                  fail("expected a fresh extraction workspace")
+              with zipfile.ZipFile(archive) as z:
+                  if len(z.infolist()) > 10000:
+                      fail("too many ZIP entries")
+                  entries = []
+                  seen = set()
+                  total = 0
+                  for info in z.infolist():
+                      raw = info.filename.replace(chr(92), "/")
+                      parts = tuple(raw.rstrip("/").split("/"))
+                      if (raw.startswith("/") or any(x in ("", ".", "..") or ":" in x or any(ord(c)<32 for c in x) for x in parts)):
+                          fail("unsafe archive entry")
+                      if any(x == "__MACOSX" or x == ".DS_Store" or x.startswith("._") for x in parts):
+                          continue
+                      mode = stat.S_IFMT(info.external_attr >> 16)
+                      if info.flag_bits & 1 or mode not in (0, stat.S_IFREG, stat.S_IFDIR):
+                          fail("encrypted or unsupported ZIP entry")
+                      if info.is_dir() or raw.endswith("/"):
+                          continue
+                      key = tuple(x.casefold() for x in parts)
+                      if key in seen:
+                          fail("duplicate case-insensitive file path")
+                      seen.add(key)
+                      total += info.file_size
+                      if total > MAX_UNPACKED:
+                          fail("game ZIP exceeds 4 GiB unpacked limit")
+                      entries.append((info, parts))
+                  roots = {parts[:-1] for _, parts in entries if parts[-1].casefold() == "gameassembly.dll"}
+                  roots = {p for p in roots if any(parts[:len(p)] == p and len(parts) > len(p)+1
+                           and parts[len(p)].casefold() == "megabonk_data" for _,parts in entries)}
+                  if len(roots) != 1:
+                      fail("ZIP must contain exactly one Megabonk folder with GameAssembly.dll and Megabonk_Data together")
+                  root = roots.pop()
+                  selected = {}
+                  destination_keys = set()
+                  found = set()
+                  for info, parts in entries:
+                      if parts[:len(root)] != root:
+                          continue
+                      rel = parts[len(root):]
+                      if not rel:
+                          continue
+                      key = rel[0].casefold()
+                      if len(rel) == 1 and key in ROOT_FILES:
+                          target = GAME / ROOT_FILES[key]
+                          found.add(ROOT_FILES[key])
+                      elif len(rel) > 1 and key == "megabonk_data":
+                          target = DATA.joinpath(*rel[1:])
+                      elif len(rel) > 1 and key == "d3d12":
+                          target = (GAME/"D3D12").joinpath(*rel[1:])
+                      else:
+                          continue
+                      target_key = str(target).casefold()
+                      if target_key in destination_keys:
+                          fail("duplicate extracted destination")
+                      destination_keys.add(target_key)
+                      selected[target] = info
+                  if not REQUIRED.issubset(found):
+                      fail("missing Windows root files: " + ", ".join(sorted(REQUIRED-found)))
+                  for required in ("globalgamemanagers.assets","il2cpp_data/Metadata/global-metadata.dat"):
+                      if DATA/required not in selected:
+                          fail("missing Megabonk_Data/" + required)
+                  for target in selected:
+                      if any(str(parent).casefold() in destination_keys for parent in target.parents):
+                          fail("ZIP file/directory collision")
+                  for target, info in selected.items():
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with z.open(info) as src, target.open("xb") as dst:
+                          shutil.copyfileobj(src,dst,1024*1024)
+                      if target.stat().st_size != info.file_size:
+                          fail("extracted size mismatch")
+              for name in sorted(REQUIRED):
+                  with (GAME/name).open("rb") as f:
+                      if f.read(2) != b"MZ":
+                          fail("invalid PE header for "+name)
+                  print(name+" present; bytes="+str((GAME/name).stat().st_size))
+              with (DATA/"il2cpp_data/Metadata/global-metadata.dat").open("rb") as f:
+                  if f.read(4) != bytes.fromhex("af1bb1fa"):
+                      fail("unexpected IL2CPP metadata header")
+              print("FULL_INPUT_READY: one complete Windows game ZIP")
+              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
+                  env.write("DATA_DIR="+str(DATA)+"\n")
+          
+          if __name__ == "__main__":
+              extract(Path("data/game.zip"))
+          PY
 
       - name: Verify Windows pinned inventory (quick re-check)
         run: |
@@ -1582,74 +1696,6 @@ jobs:
           chmod +x "$EXE"
           echo "RIPPER_EXE=$PWD/$EXE" >> "$GITHUB_ENV"
           "$EXE" --version
-
-      - name: Reconstruct full input and validate IL2CPP prerequisites
-        env:
-          GAME_ASSEMBLY_URL: ${{ secrets.GAME_ASSEMBLY_URL }}
-        run: |
-          set -euo pipefail
-          mkdir -p work/game
-          curl -fsSL --retry 3 -o data/windows-root.zip "$GAME_ASSEMBLY_URL"
-          python3 - <<'PY'
-          from pathlib import Path, PurePosixPath
-          import os, shutil, stat, zipfile
-          zpath = Path("data/windows-root.zip")
-          data = Path(os.environ["DATA_DIR"]).resolve()
-          metadata = data / "il2cpp_data/Metadata/global-metadata.dat"
-          if not metadata.is_file():
-              raise SystemExit("INPUT_FAILED: il2cpp_data/Metadata/global-metadata.dat absent from existing data ZIP")
-          with metadata.open("rb") as f:
-              if f.read(4) != bytes.fromhex("af1bb1fa"):
-                  raise SystemExit("INPUT_FAILED: unexpected IL2CPP metadata header")
-          print("IL2CPP metadata present; header valid")
-          root_files = {"gameassembly.dll": "GameAssembly.dll", "megabonk.exe": "Megabonk.exe",
-                        "unityplayer.dll": "UnityPlayer.dll", "baselib.dll": "baselib.dll",
-                        "unitycrashhandler64.exe": "UnityCrashHandler64.exe"}
-          required = {"gameassembly.dll", "megabonk.exe", "unityplayer.dll"}
-          game = Path("work/game")
-          with zipfile.ZipFile(zpath) as z:
-              # Permit iOS Files' optional wrapper folder. Never extract arbitrary paths.
-              entries = [(i, PurePosixPath(i.filename.replace(chr(92), "/"))) for i in z.infolist() if not i.is_dir()]
-              roots = {p.parent for i, p in entries if p.name.lower() == "gameassembly.dll" and "__MACOSX" not in p.parts}
-              if len(roots) != 1:
-                  raise SystemExit("INPUT_FAILED: expected exactly one GameAssembly.dll folder in root ZIP")
-              parent = roots.pop()
-              seen = set()
-              for info, path in entries:
-                  if path.is_absolute() or ".." in path.parts or any(part == "__MACOSX" or part.startswith("._") for part in path.parts):
-                      continue
-                  if not path.is_relative_to(parent):
-                      continue
-                  rel = path.relative_to(parent)
-                  if len(rel.parts) == 1 and rel.name.lower() in root_files:
-                      key = rel.name.lower()
-                      if key in seen:
-                          raise SystemExit("INPUT_FAILED: duplicate Windows root file")
-                      seen.add(key)
-                      target = game / root_files[key]
-                  elif len(rel.parts) > 1 and rel.parts[0].lower() == "d3d12":
-                      target = game / "D3D12" / Path(*rel.parts[1:])
-                      if target.exists():
-                          raise SystemExit("INPUT_FAILED: duplicate D3D12 entry")
-                  else:
-                      continue
-                  if stat.S_ISLNK(info.external_attr >> 16):
-                      raise SystemExit("INPUT_FAILED: symbolic link in Windows root ZIP")
-                  target.parent.mkdir(parents=True, exist_ok=True)
-                  with z.open(info) as src, target.open("xb") as dst:
-                      shutil.copyfileobj(src, dst)
-              if not required.issubset(seen):
-                  raise SystemExit("INPUT_FAILED: root ZIP did not contain GameAssembly.dll, Megabonk.exe and UnityPlayer.dll")
-          for name in sorted(required):
-              path = game / root_files[name]
-              with path.open("rb") as f:
-                  if f.read(2) != b"MZ":
-                      raise SystemExit("INPUT_FAILED: invalid PE header for " + path.name)
-              print(path.name + " present; bytes=" + str(path.stat().st_size))
-          if not (data / "globalgamemanagers.assets").is_file():
-              raise SystemExit("INPUT_FAILED: missing verified game data")
-          print("FULL_INPUT_READY")
-          PY
 
       - name: Extract original game icon (optional)
         continue-on-error: true
