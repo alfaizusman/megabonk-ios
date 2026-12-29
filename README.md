@@ -40,14 +40,14 @@ This is a meaningful development milestone, not a claim that every level, charac
 | :--- | :--- |
 | Main menu and localization | ✅ Working |
 | Character selection | ✅ Working |
-| Native touch input and on-screen controls | ✅ Working |
+| Custom touch controls with adjustable size and opacity | ✅ Working |
 | Procedural Forest terrain | ✅ Verified on iPhone |
 | Enemies, combat, health and HUD | ✅ Observed in gameplay |
 | Resolution and video settings | ✅ Available |
 | Audio and effects settings | ✅ Available |
 | Touch layout editor, icon labels and profile controls | ✅ Observed in gameplay |
 | Haptic feedback | ✅ Verified on iPhone |
-| Physical controller remapping and auto-hide | 🔬 Testing pending |
+| Controller support with fixed mapping; touch controls fade/hide automatically when a controller is connected | ✅ Working |
 | Additional maps and boss encounters | 🔬 Testing pending |
 | Extended sessions and device coverage | 🔬 Testing pending |
 
@@ -55,13 +55,13 @@ This is a meaningful development milestone, not a claim that every level, charac
 
 The iOS adaptation enables touch-based menu navigation and brings the existing mobile control layout to iPhone. Gameplay displays movement and camera sticks, action buttons and a customizable layout. The control editor supports size, position, opacity, icon/text labels and profiles in tested development builds.
 
-Haptic feedback has been verified on an iPhone. Native logical controller button mapping and optional touch-overlay hiding are awaiting further device validation. See the [iOS controls guide](docs/CONTROLS_IOS.md) for the input layout and test checklist.
+Haptic feedback has been verified on an iPhone. Controller support uses a fixed mapping, and touch controls fade/hide automatically when a controller is connected. See the [iOS controls guide](docs/CONTROLS_IOS.md) for the input layout and test checklist.
 
 ### Graphics and settings
 
 The mobile build includes resolution choices, a lower-performance rendering option and separate settings for audio and visual effects. The rendering path uses Metal on iOS.
 
-The project prioritizes correct game behavior before fine-tuning performance. An observed development session on the iPhone 15 showed approximately 60 FPS at the displayed gameplay scene; this is not a sustained performance benchmark. Frame rate, heat, battery life and peak memory consumption can vary substantially with device, resolution and scene complexity.
+The project prioritizes correct game behavior before fine-tuning performance. An observed development session on the iPhone 15 showed approximately 60 FPS at the displayed gameplay scene; this is not a sustained performance benchmark. Frame rate, heat, battery life and peak memory consumption can vary substantially with device, resolution and scene complexity; performance may vary, and newer devices will provide the best experience.
 
 ## Compatibility
 
@@ -73,10 +73,10 @@ The project prioritizes correct game behavior before fine-tuning performance. An
 | Application architecture | ARM64 |
 | Graphics API | Metal |
 | Build tools | Unity iOS export and Xcode |
-| Device verified | iPhone 15 |
+| Devices tested | iPhone 15 and iPhone 13 |
 | Other devices and OS versions | Not yet verified |
 
-The build environment targets iOS 15 or newer, but the minimum deployment setting alone does not establish that the game will run correctly on every device meeting that requirement.
+The minimum supported version is iOS 15 or newer, but the minimum deployment setting alone does not establish that the game will run correctly on every device meeting that requirement.
 
 ## Architecture
 
@@ -140,7 +140,7 @@ Unity exports an Xcode project, which is compiled for ARM64 iOS. The macOS build
 | iPhone validation | Two successful Forest launches and active combat |
 | Touch layout customization | Icon labels and editor options observed |
 | Haptic feedback | Verified on iPhone |
-| Expanded controller integration | Controller mappings and auto-hide awaiting device validation |
+| Controller integration | Fixed mapping; touch controls fade/hide automatically when a controller is connected |
 
 The development process deliberately separates build failures from runtime problems. Reproducing an issue, examining logs and validating targeted changes are preferred over speculative fixes.
 
@@ -184,7 +184,7 @@ The workflow uses the device-tested reconstruction pipeline, with an ARM macOS r
 | Device Forest generation and portal completion | Passed twice |
 | Device combat and HUD | Observed |
 
-One known nonfatal controller settings warning remains. Further verification is needed for all maps, boss encounters, long sessions, save persistence, controller behavior and compatibility across devices.
+One known nonfatal controller settings warning remains. Further verification is needed for all maps, boss encounters, long sessions, save persistence and compatibility across devices.
 
 ## Roadmap
 
@@ -202,7 +202,7 @@ One known nonfatal controller settings warning remains. Further verification is 
 - [ ] Validate a fresh end-to-end personal build using that template.
 - [ ] Research a standalone on-device Windows-file importer.
 - [x] Verify haptic feedback on iPhone.
-- [ ] Verify physical controller remapping and auto-hide on device.
+- [x] Verify controller support with fixed mapping and touch-control auto-hide on device.
 - [ ] Improve platform-specific polish and documentation.
 
 ## Reporting issues
