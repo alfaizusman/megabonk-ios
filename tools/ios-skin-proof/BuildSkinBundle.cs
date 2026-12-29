@@ -25,6 +25,14 @@ public static class BuildSkinBundle
         if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS ||
             !BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.iOS, BuildTarget.iOS))
             throw new InvalidOperationException("Run Unity with -buildTarget iOS and iOS Build Support installed");
+        if (File.Exists("Assets/Scripts/Assembly-CSharp/IosSkinMods.cs"))
+        {
+            Type loader = null;
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                if ((loader = assembly.GetType("IosSkinMods")) != null) break;
+            if (loader == null) throw new InvalidOperationException("Runtime skin loader did not compile");
+            Debug.Log("IOS_SKIN_LOADER_COMPILED");
+        }
         var cfg = JsonUtility.FromJson<Plan>(File.ReadAllText("skin-conversion-plan.json"));
         if (cfg == null || cfg.paths == null || cfg.paths.Length != cfg.addresses.Length)
             throw new InvalidDataException("No valid conversion plan");

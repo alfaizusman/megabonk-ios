@@ -21,11 +21,11 @@ reconstructed workspace before compiling the separate experimental IPA:
 
 ```sh
 python test_runtime_patch.py /path/to/original/PlayerRenderer.cs -v
-python apply_runtime_patch.py /path/to/Assembly-CSharp
+python apply_runtime_patch.py /path/to/Assembly-CSharp --assets /path/to/Assets
 ```
 
 The patcher refuses unfamiliar or already-patched player renderer source.
-Four patch tests and C# syntax checks passed against the pinned baseline.
+Five patch tests and C# syntax checks passed against the pinned baseline.
 Actual Unity compilation, installation and device rendering are **not
 yet verified**.
 
@@ -39,8 +39,7 @@ are present, a plain `active.txt` containing the desired ZIP filename
 selects one. A file containing `off` disables mods. Remove the ZIP and
 restart to restore the original visual. ZIPs are never merged into the IPA.
 
-This is deliberately not a launcher, not a full mod manager, and not a
-Windows plugin loader. The final launcher should provide file import,
+The optional Files picker adds a native Skins button on the main menu: import a converted ZIP or use the original skin, then restart the app. Apply with --assets pointing to the Unity Assets directory to include the picker. This is deliberately not a full launcher or Windows plugin loader. The final launcher should provide file import,
 selection, enable/disable, and removal controls. Windows AssetBundles
 must still be converted/rebuilt for iOS first. Physics/jiggle bones,
 exact shaders and animation fidelity remain to be tested. The proof

@@ -47,19 +47,48 @@ def patch(source):
 	private void ForceWalkAnimation()''')
     return source
 
+def patch_menu(source):
+    old="\tprivate void Start()\n\t{"
+    if source.count(old)!=1 or "private void OnEnable()" in source or "private void OnDisable()" in source or "IosSkinMods.ShowPickerButton" in source:
+        raise ValueError("Unexpected MainMenu source")
+    source=source.replace(old,"\tprivate void OnEnable() { IosSkinMods.ShowPickerButton(true); }\n\tprivate void OnDisable() { IosSkinMods.ShowPickerButton(false); }\n\n"+old+"\n\t\tIosSkinMods.ShowPickerButton(true);",1)
+    old="\tprivate void OnDestroy()\n\t{"
+    if source.count(old)!=1: raise ValueError("Unexpected MainMenu teardown")
+    return source.replace(old,old+"\n\t\tIosSkinMods.ShowPickerButton(false);",1)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("scripts",type=Path,help="Assembly-CSharp source root containing PlayerRenderer.cs")
+    p.add_argument("--assets",type=Path,help="Unity Assets directory; enables native Files picker")
     a=p.parse_args()
     path=a.scripts/"PlayerRenderer.cs"
     loader=a.scripts/"IosSkinMods.cs"
     if loader.exists(): raise ValueError("Loader already exists")
     old=path.read_text()
     new=patch(old) # validate all expected anchors before modifying
-    loader.write_text(Path(__file__).with_name("IosSkinMods.cs").read_text())
-    try: path.write_text(new)
+    native=None; menu=None
+    if a.assets is not None:
+        menu=a.scripts/"MainMenu.cs"
+        menu_old=menu.read_text()
+        menu_new=patch_menu(menu_old)
+        native=a.assets/"Plugins/iOS/IosSkinPicker.mm"
+        if native.exists(): raise ValueError("Native picker already exists")
+    # Resolve and validate all input files before writing.
+    loader_source=Path(__file__).with_name("IosSkinMods.cs").read_text()
+    native_source=Path(__file__).with_name("IosSkinPicker.mm").read_text() if native is not None else None
+    try:
+        loader.write_text(loader_source)
+        path.write_text(new)
+        if menu is not None:
+            menu.write_text(menu_new)
+            native.parent.mkdir(parents=True,exist_ok=True)
+            native.write_text(native_source)
     except Exception:
-        loader.unlink()
+        path.write_text(old)
+        if loader.exists(): loader.unlink()
+        if menu is not None:
+            menu.write_text(menu_old)
+            if native.exists(): native.unlink()
         raise
 
 if __name__=="__main__": main()

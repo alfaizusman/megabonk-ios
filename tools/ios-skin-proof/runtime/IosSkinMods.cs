@@ -3,6 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+#if UNITY_IOS && !UNITY_EDITOR
+using System.Runtime.InteropServices;
+#endif
 using UnityEngine;
 
 public static class IosSkinMods
@@ -21,6 +24,16 @@ public static class IosSkinMods
         public int eCharacter = -1;
         public string prefabPath, iconPath;
         public string[] materialPaths;
+    }
+
+#if UNITY_IOS && !UNITY_EDITOR
+    [DllImport("__Internal")] private static extern void MegabonkShowSkinPicker(int visible);
+#endif
+    public static void ShowPickerButton(bool visible)
+    {
+#if UNITY_IOS && !UNITY_EDITOR
+        if (Application.platform == RuntimePlatform.IPhonePlayer) MegabonkShowSkinPicker(visible ? 1 : 0);
+#endif
     }
 
     public static string ModsDirectory => Path.Combine(Application.persistentDataPath, "Mods");

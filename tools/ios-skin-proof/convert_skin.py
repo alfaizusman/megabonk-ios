@@ -3,6 +3,7 @@
 import argparse
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -35,6 +36,7 @@ def main():
     p.add_argument("--unity",required=True,type=pathlib.Path)
     p.add_argument("--work",required=True,type=pathlib.Path,help="new private working directory")
     p.add_argument("--manifest",help="exact manifest path for multi-skin ZIP")
+    p.add_argument("--runtime-compile-probe",action="store_true",help="compile the standalone runtime loader in the recovered project")
     a=p.parse_args(); work=a.work.resolve()
     report=inspect(a.archive)
     candidates=[r for r in report["records"] if r["kind"]=="soloSkin" and r.get("all_references_resolved")]
@@ -48,8 +50,16 @@ def main():
     recovered=work/"recovered"
     subprocess.run([sys.executable,str(HERE/"export_skin_local.py"),"--game",str(inp),"--assetripper",str(a.assetripper.resolve()),"--output",str(recovered)],check=True)
     project=recovered/"ExportedProject"; out=work/"bundles"
+    if a.runtime_compile_probe:
+        scripts=project/"Assets/Scripts/Assembly-CSharp"
+        scripts.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(HERE/"runtime/IosSkinMods.cs",scripts/"IosSkinMods.cs")
+        # This enum is only for the standalone probe, never the real game.
+        (scripts/"SkinProbeECharacter.cs").write_text("public enum ECharacter { Fox = 0, Calcium = 1, SirOofie = 2 }\n")
     plan=prepare(a.archive,project,out,r["manifest"])
     subprocess.run([str(a.unity.resolve()),"-batchmode","-nographics","-quit","-projectPath",str(project),"-buildTarget","iOS","-executeMethod","BuildSkinBundle.Run","-logFile",str(work/"unity.log")],check=True)
+    if a.runtime_compile_probe and "IOS_SKIN_LOADER_COMPILED" not in (work/"unity.log").read_text(errors="replace"):
+        raise RuntimeError("Runtime loader compile marker missing")
     result=work/"converted-skin.zip"
     detail=package(a.archive,r,out/plan["bundleName"],result)
     print(json.dumps({"output":str(result),"bundle":detail},indent=2))
