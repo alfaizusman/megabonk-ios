@@ -1,7 +1,7 @@
 # Personal build workflow. Copy into a PRIVATE repository.
 # Supply only your own compatible Steam files through authorized private input links.
 # The IPA is returned as a private GitHub Actions artifact. Never publish game data or builds.
-name: Build Megabonk iOS (private)
+name: Build Megabonk iOS
 
 
 "on":
