@@ -1,0 +1,108 @@
+// Standalone conversion proof for a locally recovered Unity project.
+// This is not the in-game loader. No game/skin assets are included.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+
+public static class BuildSkinBundle
+{
+    [Serializable] public class Plan
+    {
+        public string bundleName;
+        public string outputDirectory;
+        public string[] paths;
+        public string[] addresses;
+        public string prefab;
+        public string icon;
+        public string[] materials;
+        public bool fallbackShader;
+    }
+
+    public static void Run()
+    {
+        if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS ||
+            !BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.iOS, BuildTarget.iOS))
+            throw new InvalidOperationException("Run Unity with -buildTarget iOS and iOS Build Support installed");
+        var cfg = JsonUtility.FromJson<Plan>(File.ReadAllText("skin-conversion-plan.json"));
+        if (cfg == null || cfg.paths == null || cfg.paths.Length != cfg.addresses.Length)
+            throw new InvalidDataException("No valid conversion plan");
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(cfg.prefab);
+        if (!prefab || !AssetDatabase.LoadAssetAtPath<Texture2D>(cfg.icon))
+            throw new InvalidDataException("Prefab or icon failed to import");
+        var renderers = prefab.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+        if (renderers.Length == 0)
+            throw new InvalidDataException("No skinned mesh renderer");
+        foreach (var r in renderers)
+        {
+            if (!r.sharedMesh || r.bones.Length == 0)
+                throw new InvalidDataException("Missing mesh or rig");
+            foreach (var bone in r.bones)
+                if (!bone) throw new InvalidDataException("Missing rig bone");
+            foreach (var mat in r.sharedMaterials)
+                if (!mat) throw new InvalidDataException("Missing renderer material");
+        }
+        foreach (var a in prefab.GetComponentsInChildren<Animator>(true))
+            if (!a.runtimeAnimatorController)
+                throw new InvalidDataException("Missing animator controller");
+        foreach (var t in prefab.GetComponentsInChildren<Transform>(true))
+            if (GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(t.gameObject) != 0)
+                throw new InvalidDataException("Missing script on prefab; not a self-contained skin");
+
+        // AssetRipper generates a dummy shader rather than original GPU programs.
+        // This proof uses an explicit built-in fallback, not the original look.
+        if (cfg.fallbackShader)
+        {
+            var shader = Shader.Find("Standard");
+            if (!shader) throw new InvalidOperationException("Standard shader unavailable");
+            var mats = new HashSet<Material>();
+            foreach (var path in cfg.materials)
+            {
+                var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if (!mat) throw new InvalidDataException("Missing declared material");
+                mats.Add(mat);
+            }
+            foreach (var r in renderers)
+                foreach (var mat in r.sharedMaterials) mats.Add(mat);
+            foreach (var mat in mats)
+            {
+                Texture tex = null;
+                var so = new SerializedObject(mat);
+                var textures = so.FindProperty("m_SavedProperties.m_TexEnvs");
+                if (textures != null && textures.isArray)
+                {
+                    foreach (string key in new[] { "_AlbedoMap", "_MainTex", "_BaseMap" })
+                    {
+                        for (int i = 0; i < textures.arraySize; i++)
+                        {
+                            var pair = textures.GetArrayElementAtIndex(i);
+                            var first = pair.FindPropertyRelative("first");
+                            var second = pair.FindPropertyRelative("second");
+                            if (first == null || second == null || first.stringValue != key) continue;
+                            var p = second.FindPropertyRelative("m_Texture");
+                            if (p != null && p.objectReferenceValue is Texture t) tex = t;
+                        }
+                        if (tex) break;
+                    }
+                }
+                mat.shader = shader;
+                if (tex) mat.mainTexture = tex;
+                EditorUtility.SetDirty(mat);
+            }
+            AssetDatabase.SaveAssets();
+        }
+        Directory.CreateDirectory(cfg.outputDirectory);
+        var build = new AssetBundleBuild {
+            assetBundleName = cfg.bundleName,
+            assetNames = cfg.paths,
+            addressableNames = cfg.addresses
+        };
+        var result = BuildPipeline.BuildAssetBundles(cfg.outputDirectory, new[] { build },
+            BuildAssetBundleOptions.ChunkBasedCompression | BuildAssetBundleOptions.StrictMode,
+            BuildTarget.iOS);
+        if (!result || !File.Exists(Path.Combine(cfg.outputDirectory,cfg.bundleName)))
+            throw new InvalidOperationException("iOS bundle build failed");
+        Debug.Log("SKIN_IOS_BUNDLE_BUILT: " + cfg.bundleName);
+    }
+}
