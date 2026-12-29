@@ -46,9 +46,8 @@ This is a meaningful development milestone, not a claim that every level, charac
 | Resolution and video settings | ✅ Available |
 | Audio and effects settings | ✅ Available |
 | Touch layout editor, icon labels and profile controls | ✅ Observed in gameplay |
-| Brightness/profile experiment | 🔬 Tested separately; integration pending |
-| Physical controller remapping, auto-hide and haptics | 🔧 Experimental development |
-| Reverse landscape orientation | 🔧 Experimental development |
+| Haptic feedback | ✅ Verified on iPhone |
+| Physical controller remapping and auto-hide | 🔬 Testing pending |
 | Additional maps and boss encounters | 🔬 Testing pending |
 | Extended sessions and device coverage | 🔬 Testing pending |
 
@@ -56,7 +55,7 @@ This is a meaningful development milestone, not a claim that every level, charac
 
 The iOS adaptation enables touch-based menu navigation and brings the existing mobile control layout to iPhone. Gameplay displays movement and camera sticks, action buttons and a customizable layout. The control editor supports size, position, opacity, icon/text labels and profiles in tested development builds.
 
-Controller input is being refined with native logical button mappings, optional touch-overlay hiding, haptic feedback and both landscape orientations. These features are experimental and not yet certified across devices. See the [iOS controls guide](docs/CONTROLS_IOS.md) for the input layout and test checklist.
+Haptic feedback has been verified on an iPhone. Native logical controller button mapping and optional touch-overlay hiding are awaiting further device validation. See the [iOS controls guide](docs/CONTROLS_IOS.md) for the input layout and test checklist.
 
 ### Graphics and settings
 
@@ -140,7 +139,8 @@ Unity exports an Xcode project, which is compiled for ARM64 iOS. The macOS build
 | Linux validation | Two Forest smoke runs completed without errors |
 | iPhone validation | Two successful Forest launches and active combat |
 | Touch layout customization | Icon labels and editor options observed |
-| Expanded controller integration | Source changes in development; device validation pending |
+| Haptic feedback | Verified on iPhone |
+| Expanded controller integration | Controller mappings and auto-hide awaiting device validation |
 
 The development process deliberately separates build failures from runtime problems. Reproducing an issue, examining logs and validating targeted changes are preferred over speculative fixes.
 
@@ -201,7 +201,8 @@ One known nonfatal controller settings warning remains. Further verification is 
 - [x] Provide a personal build workflow template.
 - [ ] Validate a fresh end-to-end personal build using that template.
 - [ ] Research a standalone on-device Windows-file importer.
-- [ ] Verify physical controller remapping, haptics, auto-hide and reverse landscape on device.
+- [x] Verify haptic feedback on iPhone.
+- [ ] Verify physical controller remapping and auto-hide on device.
 - [ ] Improve platform-specific polish and documentation.
 
 ## Reporting issues
