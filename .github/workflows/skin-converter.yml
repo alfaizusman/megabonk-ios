@@ -5,6 +5,10 @@ name: Convert Skin for iOS
 "on":
   workflow_dispatch:
     inputs:
+      skin_zip_url:
+        description: Direct HTTPS link to a skin ZIP (visible in the workflow run)
+        type: string
+        required: true
       manifest:
         description: Optional exact .custom.json path (blank converts all compatible skin variants)
         type: string
@@ -50,12 +54,12 @@ jobs:
 
       - name: Download and plan the user-supplied skin-only ZIP
         env:
-          SKIN_ZIP_URL: ${{ secrets.SKIN_ZIP_URL }}
+          SKIN_ZIP_URL: ${{ inputs.skin_zip_url }}
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "$SKIN_ZIP_URL" ]; then
-            echo "::error::Set SKIN_ZIP_URL to your authorized direct-download skin ZIP link."
+            echo "::error::Enter an authorized direct-download skin ZIP URL in the workflow inputs."
             exit 1
           fi
           mkdir -p skin-input

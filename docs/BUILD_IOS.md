@@ -58,7 +58,7 @@ Keep the repository private, do not publish or redistribute the IPA, and delete 
 
 ## Optional skin mods
 
-The IPA build now includes the device-tested startup launcher and skin loader. No mods are embedded in the IPA. For compatible Windows `soloSkin` mods, copy [skin-converter.yml](../.github/workflows/skin-converter.yml) into your personal repository and follow the [skin converter guide](../tools/ios-skin/README.md). Download the converted ZIP separately and import it from the startup launcher. The converter requires `SKIN_ZIP_URL` and your existing Unity credentials, not the game ZIP.
+The IPA build now includes the device-tested startup launcher and skin loader. No mods are embedded in the IPA. For compatible Windows `soloSkin` mods, copy [skin-converter.yml](../.github/workflows/skin-converter.yml) into your personal repository and follow the [skin converter guide](../tools/ios-skin/README.md). Download the converted ZIP separately and import it from the startup launcher. Enter the direct skin ZIP URL in the converter workflow's `skin_zip_url` input (visible in run metadata); only your existing Unity credentials are needed as secrets, not the game ZIP.
 
 ## Troubleshooting
 

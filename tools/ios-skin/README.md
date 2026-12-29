@@ -28,12 +28,13 @@ Configure these Actions secrets:
 
 | Secret | Value |
 | --- | --- |
-| `SKIN_ZIP_URL` | Authorized direct-download HTTPS link to your own skin ZIP |
 | `UNITY_EMAIL` | Your Unity account email |
 | `UNITY_PASSWORD` | Your Unity account password |
 
-Open **Actions → Convert Skin for iOS → Run workflow**. Ubuntu 24.04 is
-the default. Leave **manifest** blank to convert every compatible soloSkin
+Open **Actions → Convert Skin for iOS → Run workflow**. Enter a direct HTTPS
+skin ZIP URL in **skin_zip_url**. Workflow inputs are visible in the run
+metadata; do not enter credentials or private signed links here. Ubuntu 24.04
+is the default. Leave **manifest** blank to convert every compatible soloSkin
 variant in the ZIP (up to eight), or specify its exact `.custom.json`
 archive path to convert only one. No game ZIP or Xcode is required.
 
