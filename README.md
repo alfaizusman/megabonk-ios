@@ -9,7 +9,7 @@
 
 **An unofficial native iOS port of Megabonk, built on [OpenBonk](https://github.com/martin2844/OpenBonk).**
 
-[Overview](#overview) · [Status](#project-status) · [Features](#features) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Credits](#credits)
+[Build guide](docs/BUILD_IOS.md) · [Status](#project-status) · [Features](#features) · [Controls](docs/CONTROLS_IOS.md) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Credits](#credits)
 
 </div>
 
@@ -21,7 +21,9 @@ Megabonk iOS is a community project adapting the Unity-based PC game to Apple's 
 
 The work builds on OpenBonk's original reconstruction tooling and Android groundwork, extending the approach to iOS-specific rendering, input, settings, game initialization and the native build process.
 
-The aim is to retain the original game's gameplay and visual identity while making it comfortable to play on a touchscreen.
+The aim is to retain the original game's gameplay and visual identity while making it comfortable to play on a touchscreen. Development focuses on native iOS behavior, controller support and reliable gameplay; generic tools and reusable porting lessons are documented separately in [UnityForge](https://github.com/alfaizusman/UnityForge).
+
+**Getting started:** follow the [iOS build guide](docs/BUILD_IOS.md) for the required PC files, Unity credentials, workflow setup and build output.
 
 ## Project status
 
@@ -43,18 +45,24 @@ This is a meaningful development milestone, not a claim that every level, charac
 | Enemies, combat, health and HUD | ✅ Observed in gameplay |
 | Resolution and video settings | ✅ Available |
 | Audio and effects settings | ✅ Available |
+| Touch layout editor, icon labels and profile controls | ✅ Observed in gameplay |
+| Brightness/profile experiment | 🔬 Tested separately; integration pending |
+| Physical controller remapping, auto-hide and haptics | 🔧 Experimental development |
+| Reverse landscape orientation | 🔧 Experimental development |
 | Additional maps and boss encounters | 🔬 Testing pending |
 | Extended sessions and device coverage | 🔬 Testing pending |
 
 ### Mobile input
 
-The iOS adaptation enables touch-based menu navigation and brings the existing mobile control layout to iPhone. Gameplay displays movement and camera sticks, action buttons and control-layout editing. See the [iOS controls guide](docs/CONTROLS_IOS.md) for the observed mobile layout and on-device test checklist. Further testing is needed to validate every action, controller combination and edge case.
+The iOS adaptation enables touch-based menu navigation and brings the existing mobile control layout to iPhone. Gameplay displays movement and camera sticks, action buttons and a customizable layout. The control editor supports size, position, opacity, icon/text labels and profiles in tested development builds.
+
+Controller input is being refined with native logical button mappings, optional touch-overlay hiding, haptic feedback and both landscape orientations. These features are experimental and not yet certified across devices. See the [iOS controls guide](docs/CONTROLS_IOS.md) for the input layout and test checklist.
 
 ### Graphics and settings
 
 The mobile build includes resolution choices, a lower-performance rendering option and separate settings for audio and visual effects. The rendering path uses Metal on iOS.
 
-The project prioritizes correct game behavior before fine-tuning performance. Frame rate, heat, battery life and peak memory consumption can vary substantially with device, resolution and scene complexity.
+The project prioritizes correct game behavior before fine-tuning performance. An observed development session on the iPhone 15 showed approximately 60 FPS at the displayed gameplay scene; this is not a sustained performance benchmark. Frame rate, heat, battery life and peak memory consumption can vary substantially with device, resolution and scene complexity.
 
 ## Compatibility
 
@@ -112,7 +120,7 @@ Platform-specific initialization, touch input, graphics settings and menu behavi
 
 ### 4. Gameplay validation
 
-A Linux smoke test opens the reconstructed game in Unity Play Mode and checks startup, settings, map generation, portal creation, the player and enemy spawning. This helps catch game-level failures without spending a macOS build runner on each attempt.
+Development smoke tests have opened the reconstructed game in Unity Play Mode on Linux, checking startup, settings, map generation, portal creation, the player and enemy spawning. Two Forest runs passed. These are recorded development checks, distinct from the source-only proof workflows currently available in this repository.
 
 ### 5. Native compilation
 
@@ -131,6 +139,8 @@ Unity exports an Xcode project, which is compiled for ARM64 iOS. The macOS build
 | Terrain reference repair | Recovered eight original procedural terrain prefab bindings |
 | Linux validation | Two Forest smoke runs completed without errors |
 | iPhone validation | Two successful Forest launches and active combat |
+| Touch layout customization | Icon labels and editor options observed |
+| Expanded controller integration | Source changes in development; device validation pending |
 
 The development process deliberately separates build failures from runtime problems. Reproducing an issue, examining logs and validating targeted changes are preferred over speculative fixes.
 
@@ -160,7 +170,7 @@ Development requires:
 
 **Build your own IPA using GitHub Actions:** [Personal build guide](docs/BUILD_IOS.md) · [Download the workflow](.github/workflows/build-ios.yml).
 
-The workflow uses the verified iOS build pipeline with the device-proven ARM macOS runner as default and Intel as an alternative. It requires one complete game-folder ZIP from your own compatible Steam copy, stored privately, and produces an IPA for your personal use. It refuses to build in a public repository; the finished IPA stays in that private repository's Actions artifacts.
+The workflow uses the device-tested reconstruction pipeline, with an ARM macOS runner as default and Intel as an alternative. Supply one ZIP of the complete compatible Steam game folder and your Unity credentials as described in the guide. The workflow is configured for personal build output through GitHub Actions artifacts. See the guide for the repository setup and required secrets. The single-ZIP workflow template has been validated in preflight fixtures; a fresh end-to-end build with it remains to be verified.
 
 **No original game files or downloadable game IPA are provided by this repository.** The standalone on-device data importer is still experimental. The current build method reconstructs and compiles the game for iOS using the owner's supplied files.
 
@@ -188,9 +198,10 @@ One known nonfatal controller settings warning remains. Further verification is 
 - [ ] Validate progression, saving and longer gameplay sessions.
 - [ ] Test across more iPhone and iPad models.
 - [ ] Benchmark memory use, graphics settings and frame-rate stability.
-- [x] Provide a private-repository personal build workflow template.
+- [x] Provide a personal build workflow template.
 - [ ] Validate a fresh end-to-end personal build using that template.
 - [ ] Research a standalone on-device Windows-file importer.
+- [ ] Verify physical controller remapping, haptics, auto-hide and reverse landscape on device.
 - [ ] Improve platform-specific polish and documentation.
 
 ## Reporting issues
@@ -213,6 +224,8 @@ Please do not attach game archives, proprietary binaries, private download links
 | [Alfaiz Usman](https://github.com/alfaizusman) | iOS adaptation, build pipeline and testing |
 
 This project would not be possible without the original work on Megabonk and OpenBonk.
+
+Related project: **[UnityForge](https://github.com/alfaizusman/UnityForge)** collects reusable diagnostics, build-log analysis, Unity compatibility tooling and original iOS integration templates from the lessons learned during porting.
 
 ---
 
