@@ -4,7 +4,7 @@
 
 **An unofficial port of the PC Unity game Megabonk to iOS.**
 
-[Download](#download) · [Features](#features) · [Compatibility](#compatibility) · [Disclaimer](#disclaimer)
+[Features](#features) · [Compatibility](#compatibility) · [Disclaimer](#disclaimer)
 
 </div>
 
@@ -16,14 +16,9 @@ Megabonk iOS is an unofficial port of the PC Unity game Megabonk to iOS. It is b
 
 > **You need your own legally obtained Megabonk game files. No game files are included.**
 
-## Download
-
-- **Download page:** https://iosporting.iosporting.workers.dev/#megabonk
-- **IPA:** https://buzzheavier.com/h5buvme52p6j
-
 ## Your own game files
 
-You must supply your own legally obtained Megabonk game files. No Megabonk game files are included in this repository or in the download.
+You must supply your own legally obtained Megabonk game files. No Megabonk game files are included in this repository.
 
 ### Building your own IPA
 
