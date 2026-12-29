@@ -68,11 +68,15 @@ the textures and avoids the overexposed Standard fallback observed on
 iPhone. The shader is a practical visual fallback, not an exact
 reconstruction of every original shader.
 
-A rigged skin was converted, imported and played successfully on iPhone,
-including the character selection preview and active Forest gameplay.
-Broader pack compatibility, custom physics, hats and animation fidelity
-remain experimental. The combined single-ZIP public builder and generic
-batch workflow require their own end-to-end validation.
+Multiple independent skin packs have been converted with the Linux workflow,
+and two packs have been imported and played successfully on iPhone, including
+the character selection preview and active Forest gameplay. A standalone
+model extracted from a full custom-character mod has also passed the regular
+converter after being repackaged as a visual-only `soloSkin`. The converter
+still does not automatically turn full character mods into skins. Broader pack
+compatibility, custom physics, hats and animation fidelity remain experimental.
+A fresh end-to-end run of the combined single-ZIP public IPA builder remains
+pending.
 
 See [runtime integration](runtime/README.md) for source details. Built on
 the repository's existing AssetRipper tools and the

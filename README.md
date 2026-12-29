@@ -27,8 +27,8 @@ The aim is to retain the original game's gameplay and visual identity while maki
 
 ## Project status
 
-> **First playable milestone — December 29, 2026**  
-> Megabonk **1.0.69** successfully reached active Forest gameplay on an iPhone 15.
+> **Playable iOS preview — December 30, 2026**  
+> Megabonk **1.0.69** now supports native touch controls, controllers, haptic feedback and runtime skin import. The first playable milestone was reached on December 29.
 
 The current build progresses from startup through the main menu and character selection into a generated world, including combat, enemies, the HUD and on-screen controls. Two on-device Forest starts completed without logged errors.
 
@@ -49,7 +49,8 @@ This is a meaningful development milestone, not a claim that every level, charac
 | Haptic feedback | ✅ Verified on iPhone |
 | Controller support with fixed mapping; touch controls fade/hide automatically when a controller is connected | ✅ Working |
 | Native startup launcher and Files ZIP importer | ✅ Device-tested |
-| Converted custom skin rendering | ✅ One rigged skin verified in menu and gameplay |
+| Optional custom character skins | ✅ Multiple skin packs verified in gameplay |
+| Windows-to-iOS skin converter | ✅ Successful conversions on Linux |
 | Additional maps and boss encounters | 🔬 Testing pending |
 | Extended sessions and device coverage | 🔬 Testing pending |
 
@@ -61,9 +62,20 @@ Haptic feedback has been verified on an iPhone. Controller support uses a fixed 
 
 ### Skin mods
 
-The startup launcher provides **Play** and **Mods**, with native Files ZIP import and skin selection. A separate [skin converter workflow](.github/workflows/skin-converter.yml) rebuilds supported Windows CustomCharacterCreator `soloSkin` bundles for iOS. Converted skins remain separate from the IPA and can be enabled or disabled from the launcher. One rigged custom skin has been verified on iPhone in both character selection and active Forest gameplay. Full custom characters, weapons, Lua and other mod formats are not supported by this first version.
+The native startup launcher provides **Play** and **Mods**. Import a converted skin ZIP through the iOS Files picker, select the skin, then launch the game. The launcher disappears during gameplay. Skins remain separate from the game: choose **Use original skin** to restore the default appearance without reinstalling the IPA.
 
-See the [skin conversion and import guide](tools/ios-skin/README.md). Broader compatibility and a fresh end-to-end run of the combined public single-ZIP builder remain to be verified.
+The [skin converter workflow](.github/workflows/skin-converter.yml) rebuilds supported Windows CustomCharacterCreator `soloSkin` bundles for ARM64 iOS on a Linux runner. It does not require Xcode, a game archive or a new IPA build. ZIPs containing several compatible skin variants produce separate converted ZIPs.
+
+**Quick start:**
+
+1. Add the converter workflow to your build repository and configure the Unity credentials described in the [skin guide](tools/ios-skin/README.md).
+2. Run **Convert Skin for iOS** with a direct ZIP URL in `skin_zip_url`.
+3. Download and extract the `Converted-iOS-skins` artifact; import the individual `*-iOS.zip` from the launcher.
+4. Select the corresponding in-game character and play.
+
+Multiple independent rigs and skins have been converted; two different skin packs have been seen working in active gameplay. A standalone visual model extracted from a full custom-character mod has also passed the regular converter, but this does not enable full character mods. Custom stats, weapons, passives, Windows plug-ins, Lua and embedded audio/video are not supported. Individual skin compatibility can vary.
+
+See the [skin conversion and import guide](tools/ios-skin/README.md) for supported formats and limitations.
 
 ### Graphics and settings
 
@@ -149,6 +161,10 @@ Unity exports an Xcode project, which is compiled for ARM64 iOS. The macOS build
 | Touch layout customization | Icon labels and editor options observed |
 | Haptic feedback | Verified on iPhone |
 | Controller integration | Fixed mapping; touch controls fade/hide automatically when a controller is connected |
+| Native startup launcher | Play, Mods, Files picker and original-skin restore |
+| Skin conversion | Linux platform rebuild and independent skin ZIP output |
+| Skin runtime loader | Multiple skin packs verified in iPhone gameplay |
+| Model-only adaptation | A custom-character model converted as a visual-only skin |
 
 The development process deliberately separates build failures from runtime problems. Reproducing an issue, examining logs and validating targeted changes are preferred over speculative fixes.
 
@@ -156,7 +172,7 @@ The development process deliberately separates build failures from runtime probl
 
 ```text
 megabonk-ios/
-├── .github/       # Source-side checks and inherited workflows
+├── .github/       # IPA builder, skin converter and source checks
 ├── unity/         # Unity source and overlay components
 ├── tools/         # Export, reconstruction and validation tooling
 ├── native/        # Native and platform-specific components
@@ -191,8 +207,9 @@ The workflow uses the device-tested reconstruction pipeline, with an ARM macOS r
 | Device startup and menu navigation | Passed |
 | Device Forest generation and portal completion | Passed twice |
 | Device combat and HUD | Observed |
-| Custom skin conversion and import | Passed on a rigged skin |
-| Custom skin in character selection and gameplay | Observed on iPhone |
+| Custom skin conversion and import | Passed on multiple skin packs |
+| Custom skin in character selection and gameplay | Verified on iPhone across two packs |
+| Model-only adaptation of a custom-character mod | Converter passed; device validation pending |
 
 One known nonfatal controller settings warning remains. Further verification is needed for all maps, boss encounters, long sessions, save persistence and compatibility across devices.
 
@@ -214,8 +231,11 @@ One known nonfatal controller settings warning remains. Further verification is 
 - [x] Verify haptic feedback on iPhone.
 - [x] Verify controller support with fixed mapping and touch-control auto-hide on device.
 - [x] Add a native launcher and runtime skin import.
-- [x] Verify a converted rigged skin on iPhone.
-- [ ] Validate additional skin packs and conversion variants.
+- [x] Verify converted rigged skins on iPhone across multiple packs.
+- [x] Provide a separate Linux skin converter for compatible Windows skin ZIPs.
+- [x] Verify model-only extraction through the regular converter.
+- [ ] Broaden skin compatibility and verify additional models on device.
+- [ ] Improve safe-area handling for HUD elements near rounded screen corners.
 - [ ] Improve platform-specific polish and documentation.
 
 ## Reporting issues
