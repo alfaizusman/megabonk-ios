@@ -14,6 +14,8 @@ public static class IosSkinMods
     private const int MaxManifest = 128 * 1024;
     private const int MaxEntries = 128;
     private static bool scanned;
+    private static int selectionGeneration = -1;
+    private static readonly List<AssetBundle> retiredBundles = new List<AssetBundle>();
     private static AssetBundle loadedBundle;
     private static GameObject selectedPrefab;
     private static int selectedCharacter = -1;
@@ -28,6 +30,7 @@ public static class IosSkinMods
 
 #if UNITY_IOS && !UNITY_EDITOR
     [DllImport("__Internal")] private static extern void MegabonkShowSkinPicker(int visible);
+    [DllImport("__Internal")] private static extern int MegabonkSkinSelectionGeneration();
 #endif
     public static void ShowPickerButton(bool visible)
     {
@@ -50,9 +53,27 @@ public static class IosSkinMods
     {
         // Editor and other platforms keep the existing behavior.
         if (Application.platform != RuntimePlatform.IPhonePlayer) return null;
+#if UNITY_IOS && !UNITY_EDITOR
+        int generation = MegabonkSkinSelectionGeneration();
+        if (generation != selectionGeneration)
+        {
+            selectionGeneration = generation;
+            scanned = false;
+            selectedPrefab = null;
+            selectedCharacter = -1;
+            // Existing preview instances may still reference the old bundle.
+            // Retain it until process exit rather than destroying live assets.
+            if (loadedBundle != null)
+            {
+                retiredBundles.Add(loadedBundle);
+                loadedBundle = null;
+            }
+        }
+#endif
         if (!scanned)
         {
             scanned = true;
+            if (retiredBundles.Count >= 4) { Debug.LogWarning("Restart required after multiple skin changes"); return null; }
             try
             {
                 Directory.CreateDirectory(ModsDirectory);

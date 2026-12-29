@@ -39,7 +39,7 @@ are present, a plain `active.txt` containing the desired ZIP filename
 selects one. A file containing `off` disables mods. Remove the ZIP and
 restart to restore the original visual. ZIPs are never merged into the IPA.
 
-The optional Files picker adds a native Skins button on the main menu: import a converted ZIP or use the original skin, then restart the app. Apply with --assets pointing to the Unity Assets directory to include the picker. This is deliberately not a full launcher or Windows plugin loader. The final launcher should provide file import,
+The native startup launcher appears over the Unity main menu once per launch, with Play and Mods. Import or select a converted ZIP before Play, or choose the original skin. Play dismisses the entire overlay; no mod button remains in gameplay. Settings and save tools are deferred until the core loader is device-tested. Apply with --assets pointing to the Unity Assets directory to include the picker. This is a minimal launcher, not a Windows plugin loader. The final launcher should provide file import,
 selection, enable/disable, and removal controls. Windows AssetBundles
 must still be converted/rebuilt for iOS first. Physics/jiggle bones,
 exact shaders and animation fidelity remain to be tested. The proof
