@@ -1,6 +1,6 @@
 <div align="center">
 
-# Megabonk iOS v1.0.0
+# Megabonk iOS
 
 **An unofficial port of the PC Unity game Megabonk to iOS.**
 
@@ -19,7 +19,7 @@ Megabonk iOS is an unofficial port of the PC Unity game Megabonk to iOS. It is b
 ## Download
 
 - **Download page:** https://iosporting.iosporting.workers.dev/#megabonk
-- **IPA (v1.0.0):** https://buzzheavier.com/h5buvme52p6j
+- **IPA:** https://buzzheavier.com/h5buvme52p6j
 
 ## Your own game files
 
