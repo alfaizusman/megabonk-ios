@@ -44,7 +44,7 @@ Use your own authorized Unity account/license. Do not paste credentials in workf
 
 ## 4. Run the builder
 
-1. Open **Actions → Build Megabonk iOS (private) → Run workflow**.
+1. Open **Actions → Build Megabonk iOS → Run workflow**.
 2. Select `main` and choose `macos-latest` (default, device-proven ARM build), or `macos-26-intel` for the Intel runner.
 3. Wait for the Linux full-input preflight, native Unity iOS export and Xcode compilation.
 
@@ -55,6 +55,10 @@ The host can be Intel or ARM, but the exported app always targets **ARM64 iOS**.
 When the run completes successfully, open the run summary and download the **Megabonk-iOS-unsigned** artifact. Extract the artifact ZIP to obtain `Megabonk-RouteA-unsigned.ipa`. The artifact expires after three days. Use your preferred iOS signing/sideloading method; this pipeline does not supply a signing certificate.
 
 Keep the repository private, do not publish or redistribute the IPA, and delete the artifact once it is no longer needed. The workflow uploads only the IPA to GitHub Actions, not to a third-party host.
+
+## Optional skin mods
+
+The IPA build now includes the device-tested startup launcher and skin loader. No mods are embedded in the IPA. For compatible Windows `soloSkin` mods, copy [skin-converter.yml](../.github/workflows/skin-converter.yml) into your personal repository and follow the [skin converter guide](../tools/ios-skin/README.md). Download the converted ZIP separately and import it from the startup launcher. The converter requires `SKIN_ZIP_URL` and your existing Unity credentials, not the game ZIP.
 
 ## Troubleshooting
 

@@ -9,7 +9,7 @@
 
 **An unofficial native iOS port of Megabonk, built on [OpenBonk](https://github.com/martin2844/OpenBonk).**
 
-[Build guide](docs/BUILD_IOS.md) · [Status](#project-status) · [Features](#features) · [Controls](docs/CONTROLS_IOS.md) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Credits](#credits)
+[Build guide](docs/BUILD_IOS.md) · [Status](#project-status) · [Features](#features) · [Controls](docs/CONTROLS_IOS.md) · [Skin mods](tools/ios-skin/README.md) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Credits](#credits)
 
 </div>
 
@@ -48,6 +48,8 @@ This is a meaningful development milestone, not a claim that every level, charac
 | Touch layout editor, icon labels and profile controls | ✅ Observed in gameplay |
 | Haptic feedback | ✅ Verified on iPhone |
 | Controller support with fixed mapping; touch controls fade/hide automatically when a controller is connected | ✅ Working |
+| Native startup launcher and Files ZIP importer | ✅ Device-tested |
+| Converted custom skin rendering | ✅ One rigged skin verified in menu and gameplay |
 | Additional maps and boss encounters | 🔬 Testing pending |
 | Extended sessions and device coverage | 🔬 Testing pending |
 
@@ -56,6 +58,12 @@ This is a meaningful development milestone, not a claim that every level, charac
 The iOS adaptation enables touch-based menu navigation and brings the existing mobile control layout to iPhone. Gameplay displays movement and camera sticks, action buttons and a customizable layout. The control editor supports size, position, opacity, icon/text labels and profiles in tested development builds.
 
 Haptic feedback has been verified on an iPhone. Controller support uses a fixed mapping, and touch controls fade/hide automatically when a controller is connected. See the [iOS controls guide](docs/CONTROLS_IOS.md) for the input layout and test checklist.
+
+### Skin mods
+
+The startup launcher provides **Play** and **Mods**, with native Files ZIP import and skin selection. A separate [skin converter workflow](.github/workflows/skin-converter.yml) rebuilds supported Windows CustomCharacterCreator `soloSkin` bundles for iOS. Converted skins remain separate from the IPA and can be enabled or disabled from the launcher. One rigged custom skin has been verified on iPhone in both character selection and active Forest gameplay. Full custom characters, weapons, Lua and other mod formats are not supported by this first version.
+
+See the [skin conversion and import guide](tools/ios-skin/README.md). Broader compatibility and a fresh end-to-end run of the combined public single-ZIP builder remain to be verified.
 
 ### Graphics and settings
 
@@ -183,6 +191,8 @@ The workflow uses the device-tested reconstruction pipeline, with an ARM macOS r
 | Device startup and menu navigation | Passed |
 | Device Forest generation and portal completion | Passed twice |
 | Device combat and HUD | Observed |
+| Custom skin conversion and import | Passed on a rigged skin |
+| Custom skin in character selection and gameplay | Observed on iPhone |
 
 One known nonfatal controller settings warning remains. Further verification is needed for all maps, boss encounters, long sessions, save persistence and compatibility across devices.
 
@@ -203,6 +213,9 @@ One known nonfatal controller settings warning remains. Further verification is 
 - [ ] Research a standalone on-device Windows-file importer.
 - [x] Verify haptic feedback on iPhone.
 - [x] Verify controller support with fixed mapping and touch-control auto-hide on device.
+- [x] Add a native launcher and runtime skin import.
+- [x] Verify a converted rigged skin on iPhone.
+- [ ] Validate additional skin packs and conversion variants.
 - [ ] Improve platform-specific polish and documentation.
 
 ## Reporting issues
