@@ -1,49 +1,84 @@
-# Megabonk iOS
+<div align="center">
 
-**An unofficial iOS port of Megabonk, built on the OpenBonk project.**
+<img src="docs/megabonk-ios-banner.svg" alt="Megabonk iOS — first playable build" width="100%">
 
-![Status: First playable build](https://img.shields.io/badge/status-first%20playable%20build-2ea44f)
-![Platform: iOS](https://img.shields.io/badge/platform-iOS-007AFF)
-![Unity 2023.2](https://img.shields.io/badge/Unity-2023.2-222222)
+[![Status](https://img.shields.io/badge/Status-Playable%20Preview-238636?style=flat-square)](#project-status)
+![iOS](https://img.shields.io/badge/iOS-ARM64-1677C7?style=flat-square&logo=apple&logoColor=white)
+![Unity](https://img.shields.io/badge/Unity-2023.2-32383E?style=flat-square&logo=unity&logoColor=white)
+![Rendering](https://img.shields.io/badge/Rendering-Metal-536471?style=flat-square)
 
-## Overview
+**An unofficial native iOS port of Megabonk, built on [OpenBonk](https://github.com/martin2844/OpenBonk).**
 
-Megabonk iOS adapts OpenBonk's Unity reconstruction approach for Apple's mobile platform, using data from a compatible, legally obtained PC copy of Megabonk. The goal is a native, playable iPhone experience with touch controls and mobile-friendly graphics settings.
+[Project Status](#project-status) · [Features](#features) · [Architecture](#architecture) · [Credits](#credits)
+
+</div>
+
+---
 
 ## Project status
 
-**First playable milestone — December 29, 2026**
+> **First playable milestone — December 29, 2026**  
+> Megabonk **1.0.69** successfully reached active Forest gameplay on an iPhone 15.
 
-Tested with Megabonk 1.0.69 on an iPhone 15. The game now progresses from startup through character selection into the Forest, with terrain generation, enemies, combat, the HUD and on-screen controls.
+The port supports menu navigation, character selection, procedural terrain, combat and touch controls. Two on-device Forest starts completed without logged errors. The project is still in development; full-game and wider device compatibility have not yet been verified.
 
-| Feature | Status |
-| --- | --- |
-| Startup, main menu and localization | Working |
-| Touch input and on-screen controls | Working |
-| Forest map generation and gameplay | Verified on device |
-| Resolution, audio and effects settings | Available |
-| Other maps, bosses and long-session stability | Further testing needed |
+## Features
 
-Two Forest starts completed successfully in the iOS boot log with no logged errors. Controller settings have a known nonfatal warning. This is a development milestone, not a claim of complete compatibility or a public binary release.
+| | Feature | Status |
+| :---: | :--- | :--- |
+| ✅ | Startup, main menu and localization | Working |
+| ✅ | Touch input and on-screen controls | Working |
+| ✅ | Forest terrain, enemies, HUD and combat | Verified on iPhone |
+| ✅ | Resolution, audio and effects settings | Available |
+| 🔬 | Other maps, bosses and longer sessions | Further testing needed |
 
-## Technical approach
+<details>
+<summary><strong>Known limitations</strong></summary>
 
-The build pipeline reconstructs a Unity workspace from the user's own game files, restores serialized asset references, adapts platform-specific behavior, and exports an ARM64 iOS application using Unity and Xcode. Linux preparation and gameplay smoke tests help catch issues before using a macOS runner.
+- Wider device and iOS version compatibility has not yet been tested.
+- A nonfatal controller settings warning remains.
+- Only the first playable Forest milestone has been verified, not the entire game.
 
-The iOS build pipeline is maintained separately from this upstream-derived source repository. The source tree includes inherited Android tools, documentation and research; those are not necessarily applicable to iOS.
+</details>
 
-## Requirements and availability
+## Architecture
+
+```text
+Compatible PC game files
+          ↓
+Unity workspace reconstruction
+          ↓
+iOS platform adaptation
+          ↓
+Linux preflight & gameplay validation
+          ↓
+Unity iOS export + Xcode
+          ↓
+ARM64 iOS application
+```
+
+The pipeline restores serialized asset references and adapts platform-specific systems for iOS. Linux smoke tests catch gameplay initialization problems before the macOS build stage.
+
+This repository contains upstream-derived source, tools and research. The iOS build pipeline is maintained separately. Inherited Android documentation is not an iOS installation guide.
+
+## Requirements
 
 - A compatible, legally obtained Steam copy of Megabonk.
-- An appropriate Unity and Xcode build environment for development.
-- An iOS device for verifying gameplay, touch input and Metal rendering.
+- Unity and Xcode for development.
+- An iOS device for runtime testing.
 
-This repository is for source, tooling and documentation. It does not provide the original game files or a downloadable game IPA.
+**Availability:** This is a development project and source showcase, not a public executable release. No original game files or downloadable IPA are included.
 
 ## Credits
 
-- [OpenBonk](https://github.com/martin2844/OpenBonk) by Martin and contributors — original reconstruction tooling and Android groundwork.
-- vedinad — the original Megabonk game.
-- [Alfaiz Usman](https://github.com/alfaizusman) — iOS adaptation, build pipeline and testing.
+| Project / contributor | Contribution |
+| :--- | :--- |
+| [OpenBonk](https://github.com/martin2844/OpenBonk) · Martin and contributors | Original reconstruction tools and Android groundwork |
+| vedinad | Original Megabonk game |
+| [Alfaiz Usman](https://github.com/alfaizusman) | iOS adaptation, build pipeline and testing |
 
-Megabonk iOS is an unofficial community project. It is not affiliated with or endorsed by the original game developers. All game assets and trademarks belong to their respective owners.
+---
+
+<div align="center">
+<sub>Unofficial community project. Not affiliated with or endorsed by the original developers.<br>All game assets and trademarks belong to their respective owners.</sub>
+</div>
