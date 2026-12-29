@@ -1238,10 +1238,387 @@ jobs:
           echo "Packages manifest:"
           cat "$PROJ/Packages/manifest.json"
 
+      - name: Apply isolated iOS controller, haptics and overlay polish
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/megabonk-polish"
+          cat > "$RUNNER_TEMP/megabonk-polish/IosNativeInput.cs" <<'POLISH_SOURCE_EOF'
+          using System;
+          using UnityEngine;
+          #if UNITY_IOS && !UNITY_EDITOR
+          using System.Runtime.InteropServices;
+          #endif
+          
+          internal static class IosNativeInput
+          {
+              private static readonly float[] axes = new float[8];
+              private static bool connected, failed, hapticsFailed;
+              private static int mask, previousMask, sampledFrame = -1;
+              private static float lastHaptic = -100f;
+          
+          #if UNITY_IOS && !UNITY_EDITOR
+              [DllImport("__Internal")] private static extern int MegabonkSampleGamepad([Out] float[] axes, out int buttons);
+              [DllImport("__Internal")] private static extern void MegabonkPlayHaptic(float strength);
+          #endif
+              internal static void Sample()
+              {
+                  if (sampledFrame == Time.frameCount) return;
+                  sampledFrame = Time.frameCount;
+                  bool wasConnected = connected;
+                  previousMask = mask;
+                  mask = 0;
+                  connected = false;
+                  Array.Clear(axes, 0, axes.Length);
+          #if UNITY_IOS && !UNITY_EDITOR
+                  if (failed || !Application.isFocused) return;
+                  try { connected = MegabonkSampleGamepad(axes, out mask) != 0; }
+                  catch (Exception ex) {
+                      failed = true;
+                      Debug.LogWarning("[IosGamepad] Native input unavailable, retaining legacy/touch: " + ex.Message);
+                  }
+          #endif
+                  if (!connected) mask = 0;
+                  else if (!wasConnected) previousMask = mask; // ignore buttons held while connecting
+              }
+              internal static bool Connected { get { Sample(); return connected; } }
+              internal static Vector2 Move { get { Sample(); return new Vector2(axes[0],axes[1]); } }
+              internal static Vector2 Dpad { get { Sample(); return new Vector2(axes[2],axes[3]); } }
+              internal static Vector2 Look { get { Sample(); return new Vector2(axes[4],axes[5]); } }
+              internal static int Buttons { get { Sample(); return mask; } }
+          
+              private static int Index(KeyCode key) => (int)key-(int)KeyCode.JoystickButton0;
+              private static bool Bit(int bits,int index) => index>=0 && index<20 && (bits&(1<<index))!=0;
+          
+              internal static bool GetKey(KeyCode key)
+              {
+                  Sample();
+                  if (!connected) return Input.GetKey(key);
+                  return Bit(mask,Index(key)); // suppress mis-mapped legacy gamepad/keyboard events on iOS
+              }
+              internal static bool GetKeyDown(KeyCode key)
+              {
+                  Sample();
+                  if (!connected) return Input.GetKeyDown(key);
+                  return Bit(mask & ~previousMask,Index(key));
+              }
+              internal static bool GetKeyUp(KeyCode key)
+              {
+                  Sample();
+                  int i=Index(key);
+                  if (connected || Bit(previousMask,i)) return Bit(previousMask & ~mask,i);
+                  return Input.GetKeyUp(key);
+              }
+              internal static float GetAxisRaw(string axis)
+              {
+                  Sample();
+                  if (!connected) return Input.GetAxisRaw(axis);
+                  if (axis=="NativeAimTrigger") return axes[6];
+                  if (axis=="NativeMapTrigger") return axes[7];
+                  return 0f; // native sticks/dpad are sampled separately
+              }
+              internal static float GetAxis(string axis)
+              {
+                  if (!Connected) return Input.GetAxis(axis);
+                  return GetAxisRaw(axis);
+              }
+              internal static bool HapticsAvailable
+              {
+                  get {
+          #if UNITY_IOS && !UNITY_EDITOR
+                      return !hapticsFailed && Application.isFocused;
+          #else
+                      return false;
+          #endif
+                  }
+              }
+              internal static void Haptic(float strength)
+              {
+          #if UNITY_IOS && !UNITY_EDITOR
+                  if (!HapticsAvailable || strength<=0f || Time.realtimeSinceStartup-lastHaptic<.10f) return;
+                  try {
+                      MegabonkPlayHaptic(Mathf.Clamp01(strength));
+                      lastHaptic=Time.realtimeSinceStartup;
+                  } catch (Exception ex) {
+                      // A missing feedback API must not disable input or gameplay.
+                      hapticsFailed = true;
+                      Debug.LogWarning("[IosHaptics] Pulse unavailable: "+ex.Message);
+                      lastHaptic=Time.realtimeSinceStartup;
+                  }
+          #endif
+              }
+          }
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/IosNativeInput.mm" <<'POLISH_SOURCE_EOF'
+          #import <Foundation/Foundation.h>
+          #import <GameController/GameController.h>
+          #import <UIKit/UIKit.h>
+          
+          static UIImpactFeedbackGenerator *impact;
+          
+          extern "C" int MegabonkSampleGamepad(float *axes, int *buttons)
+          {
+              if (!axes || !buttons) return 0;
+              for (int i=0;i<8;i++) axes[i]=0;
+              *buttons=0;
+              GCExtendedGamepad *pad=nil;
+              for (GCController *controller in GCController.controllers) {
+                  if (controller.extendedGamepad) { pad=controller.extendedGamepad; break; }
+              }
+              if (!pad) return 0;
+              axes[0]=pad.leftThumbstick.xAxis.value;
+              axes[1]=pad.leftThumbstick.yAxis.value;
+              axes[2]=pad.dpad.xAxis.value;
+              axes[3]=pad.dpad.yAxis.value;
+              axes[4]=pad.rightThumbstick.xAxis.value;
+              axes[5]=-pad.rightThumbstick.yAxis.value; // Unity camera expects down positive.
+              axes[6]=pad.leftTrigger.value;
+              axes[7]=pad.rightTrigger.value;
+              // Stable logical gamepad positions; no legacy Unity joystick index assumption.
+              GCControllerButtonInput *keys[12]={pad.buttonA,pad.buttonB,pad.buttonX,pad.buttonY,
+                pad.leftShoulder,pad.rightShoulder,pad.leftTrigger,pad.rightTrigger,
+                pad.leftThumbstickButton,pad.rightThumbstickButton,pad.buttonMenu,pad.buttonOptions};
+              for (int i=0;i<12;i++) if (keys[i].pressed) *buttons |= 1<<i;
+              return 1;
+          }
+          extern "C" void MegabonkPlayHaptic(float strength)
+          {
+              if (!NSThread.isMainThread || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive ||
+                  !(strength>0.0f)) return;
+              strength=MIN(1.0f,strength);
+              if (!impact) impact=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+              [impact impactOccurredWithIntensity:strength];
+              [impact prepare];
+          }
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/IosNativeFrameworks.cs" <<'POLISH_SOURCE_EOF'
+          #if UNITY_EDITOR && UNITY_IOS
+          using UnityEditor;
+          using UnityEditor.Callbacks;
+          using UnityEditor.iOS.Xcode;
+          using System.IO;
+          
+          internal static class IosNativeFrameworks
+          {
+              [PostProcessBuild(900)]
+              internal static void Link(BuildTarget target,string path)
+              {
+                  if (target != BuildTarget.iOS) return;
+                  var file=PBXProject.GetPBXProjectPath(path);
+                  var project=new PBXProject();
+                  project.ReadFromFile(file);
+                  var runtime=project.GetUnityFrameworkTargetGuid();
+                  project.AddFrameworkToProject(runtime,"GameController.framework",false);
+                  project.AddFrameworkToProject(runtime,"UIKit.framework",false);
+                  project.WriteToFile(file);
+              }
+          }
+          #endif
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/IosPolishVisuals.cs" <<'POLISH_SOURCE_EOF'
+          #if UNITY_EDITOR
+          using System.Linq;
+          using UnityEditor;
+          using UnityEngine;
+          using UnityEngine.Rendering.PostProcessing;
+          
+          internal static class IosPolishVisuals
+          {
+              internal static void Apply()
+              {
+                  var profiles = AssetDatabase.FindAssets("t:PostProcessProfile")
+                      .Select(g => AssetDatabase.LoadAssetAtPath<PostProcessProfile>(AssetDatabase.GUIDToAssetPath(g)))
+                      .Where(p => p != null && (p.name == "PP" || p.name == "PPMenu")).ToArray();
+                  if (profiles.Length != 2 || profiles.Count(p => p.name == "PP") != 1 || profiles.Count(p => p.name == "PPMenu") != 1 ||
+                      profiles.Any(p => !p.TryGetSettings<ColorGrading>(out var unused)))
+                  {
+                      Debug.LogWarning("[IosPolish] Exact two grading profiles not found; original visuals retained.");
+                      return;
+                  }
+                  foreach (var p in profiles)
+                  {
+                      p.TryGetSettings<ColorGrading>(out var grading);
+                      grading.active = true;
+                      grading.enabled.Override(true);
+                      grading.gradingMode.Override(GradingMode.HighDefinitionRange);
+                      grading.postExposure.Override(.35f);
+                      grading.gamma.Override(new Vector4(1f,1f,1f,.08f));
+                      EditorUtility.SetDirty(grading);
+                      EditorUtility.SetDirty(p);
+                  }
+                  AssetDatabase.SaveAssets();
+                  Debug.Log("[IosPolish] Matched PP and PPMenu; existing brighter-profile experiment applied.");
+              }
+          }
+          #endif
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/apply_polish.py" <<'POLISH_SOURCE_EOF'
+          from pathlib import Path
+          import re,sys
+          
+          def apply(root, source):
+              root=Path(root);source=Path(source)
+              names=["AndroidNativeInput.cs","AndroidDeviceInput.cs","AndroidTouchControls.cs","InputSetting.cs",
+                     "PlayerInput.cs","CFControlSettings.cs","ConfigSettingsUtility.cs","ControllerShaker.cs",
+                     "AndroidControllerVibration.cs","LevelupScreen.cs","CurrentSettings.cs"]
+              paths={}
+              for n in names:
+                  matches=list(root.rglob(n))
+                  if len(matches)!=1: raise ValueError(f"Expected one {n}; found {len(matches)}")
+                  paths[n]=matches[0]
+              files={n:p.read_text() for n,p in paths.items()}
+              def replace(name,old,new,expected=1):
+                  c=files[name]
+                  if c.count(old)!=expected: raise ValueError(f"{name}: expected {expected} exact anchors, got {c.count(old)}: {old[:70]}")
+                  files[name]=c.replace(old,new)
+              # Physical gamepad sampling uses the Apple extended gamepad API; do not mix
+              # mis-mapped legacy joystick or keyboard emulation with the recognized device.
+              name="AndroidDeviceInput.cs"
+              old='''            Debug.LogWarning("Android device input unavailable; using Unity input: " + error.Message);
+                  }
+          #endif
+              }'''
+              new='''            Debug.LogWarning("Android device input unavailable; using Unity input: " + error.Message);
+                  }
+          #elif UNITY_IOS && !UNITY_EDITOR
+                  IosNativeInput.Sample();
+                  if (IosNativeInput.Connected)
+                  {
+                      Move = CombineMovement(IosNativeInput.Move, IosNativeInput.Dpad);
+                      Look = FilterLook(IosNativeInput.Look);
+                      HasControllerAxes = HasControllerLook = true;
+                      ControllerButtons = IosNativeInput.Buttons;
+                  }
+          #endif
+              }'''
+              replace(name,old,new)
+              # On iOS use standardized positions for sampled gameplay and the UI.
+              for name in ("AndroidNativeInput.cs","InputSetting.cs","PlayerInput.cs"):
+                  files[name],n=re.subn(r"(?<![\w.])Input\.(GetKeyDown|GetKeyUp|GetKey|GetAxisRaw|GetAxis)\b",r"IosNativeInput.\1",files[name])
+                  if n<3:raise ValueError(f"{name}: expected legacy input sites")
+              name="AndroidNativeInput.cs"
+              replace(name,'''if (Matches(action, "UISubmit"))
+          		{
+          			// Match the Submit axis used by Unity's StandaloneInputModule.''','''if (Matches(action, "UISubmit"))
+          		{
+          			if (IosNativeInput.Connected) return joystickQuery(SwapMenuButtons ? KeyCode.JoystickButton1 : KeyCode.JoystickButton0);
+          			// Match the Submit axis used by Unity's StandaloneInputModule.''')
+              replace(name,'''public override bool GetButtonDown(string buttonName)
+          	{
+          		// StandaloneInputModule''','''public override bool GetButtonDown(string buttonName)
+          	{
+          		if (IosNativeInput.Connected)
+          		{
+          			if (AndroidControllerBindings.IsListening) return false;
+          			if (string.Equals(buttonName, "Submit", StringComparison.OrdinalIgnoreCase))
+          				return IosNativeInput.GetKeyDown(AndroidNativeInput.SwapMenuButtons ? KeyCode.JoystickButton1 : KeyCode.JoystickButton0);
+          			if (string.Equals(buttonName, "Cancel", StringComparison.OrdinalIgnoreCase))
+          				return IosNativeInput.GetKeyDown(AndroidNativeInput.SwapMenuButtons ? KeyCode.JoystickButton0 : KeyCode.JoystickButton1);
+          			return false; // navigation vectors come through GetAxisRaw, not phantom legacy buttons
+          		}
+          		// StandaloneInputModule''')
+              # Existing touch layout remains untouched when no recognized controller exists.
+              name="CFControlSettings.cs"
+              replace(name,"\t\tpublic int touch_controls;\n#endif","\t\tpublic int touch_controls;\n#endif\n\t\tpublic int auto_hide_touch = 1;")
+              name="AndroidTouchControls.cs"
+              replace(name,"        bool shouldShow = enabled && canPlay;",'''        bool hideForController = IosNativeInput.Connected &&
+                                   SaveManager.Instance?.config?.cfControlSettings?.auto_hide_touch == 1;
+                  bool shouldShow = enabled && canPlay && !hideForController;''')
+              replace(name,"if (enabled && inRun) stick.TrackWhileHidden();","if (enabled && inRun && !hideForController) stick.TrackWhileHidden();")
+              name="ConfigSettingsUtility.cs"
+              replace(name,'\t\t\tif (s == "touch_controls") return AndroidControlText.TouchControls;','''			if (s == "touch_controls") return AndroidControlText.TouchControls;
+          			if (s == "auto_hide_touch") return "Hide touch controls with controller";
+          			if (s == "controller_vibration") return "Haptic feedback";''')
+              # Persist the new optional toggle using the existing save system.
+              name="CurrentSettings.cs"
+              replace(name,'		switch (name)\n		{','		switch (name)\n		{\n			case "auto_hide_touch": if (!Equals(value, oldValue)) SaveManager.Instance?.SaveConfig(); break;')
+              # The existing vibration slider already has the 0–1 range and zero is off.
+              name="AndroidControllerVibration.cs"
+              replace(name,"internal static bool Available() { return false; }","internal static bool Available() { return IosNativeInput.HapticsAvailable; }")
+              replace(name,"internal static void Shake(float i, float d) {}","internal static void Shake(float i, float d) { IosNativeInput.Haptic(i); }")
+              name="ControllerShaker.cs"
+              replace(name,"AndroidControllerVibration.Shake(intensity, duration);",
+                      "AndroidControllerVibration.Shake(Mathf.Clamp01(intensity * GetGlobalIntensity()), duration);")
+              name="LevelupScreen.cs"
+              replace(name,"if (isLevelingUp) A_LevelupEnabled?.Invoke();",
+                      "if (isLevelingUp) { A_LevelupEnabled?.Invoke(); ControllerShaker.Shake(0, .42f, .12f); }")
+              # ChestWindowUi already uses the same Shake callback; don't duplicate it.
+              # Verify all changes first, then write. A changed source fails in Linux preflight.
+              # New helpers live in assembly root (same Assembly-CSharp as existing input).
+              scripts=paths["AndroidNativeInput.cs"].parent
+              dests={"IosNativeInput.cs":scripts/"IosNativeInput.cs",
+                     "IosNativeInput.mm":root/"Plugins/iOS/IosNativeInput.mm",
+                     "IosNativeFrameworks.cs":root/"Editor/IosNativeFrameworks.cs",
+                     "IosPolishVisuals.cs":root/"Editor/IosPolishVisuals.cs"}
+              helpers={n:(source/n).read_text() for n in dests}
+              for n,p in dests.items():
+                  if p.exists():raise ValueError(f"Unexpected existing helper {n}")
+              for n,p in paths.items():p.write_text(files[n])
+              for n,p in dests.items():
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_text(helpers[n])
+              print("IOS_POLISH_PREP_OK: normalized controller, auto-hide, haptics, brighter-profile helper")
+          
+          if __name__=="__main__":apply(sys.argv[1],sys.argv[2])
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/UnityStubs.cs" <<'POLISH_SOURCE_EOF'
+          // Standalone compile-check stubs: not part of the Unity build.
+          namespace UnityEngine {
+            public enum KeyCode { JoystickButton0=330, JoystickButton1=331, JoystickButton10=340 }
+            public struct Vector2 { public Vector2(float x,float y){} }
+            public static class Time { public static int frameCount; public static float realtimeSinceStartup; }
+            public static class Application { public static bool isFocused=true; }
+            public static class Input {
+              public static bool GetKey(KeyCode k)=>false;
+              public static bool GetKeyDown(KeyCode k)=>false;
+              public static bool GetKeyUp(KeyCode k)=>false;
+              public static float GetAxis(string s)=>0;
+              public static float GetAxisRaw(string s)=>0;
+            }
+            public static class Debug { public static void LogWarning(string x){} }
+            public static class Mathf { public static float Clamp01(float x)=>System.Math.Clamp(x,0f,1f); }
+          }
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/PolicyTests.cs" <<'POLISH_SOURCE_EOF'
+          using System;
+          using System.Reflection;
+          using UnityEngine;
+          class PolicyTests {
+              static void Check(bool ok,string label) { if (!ok) throw new Exception(label); }
+              static int Index(KeyCode key) => (int)typeof(IosNativeInput).GetMethod("Index",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{key});
+              static bool Bit(int bits,int button) => (bool)typeof(IosNativeInput).GetMethod("Bit",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bits,button});
+              static int Main() {
+                 Check(Index(KeyCode.JoystickButton0)==0,"A logical index");
+                 Check(Index(KeyCode.JoystickButton1)==1,"B logical index");
+                 Check(Index(KeyCode.JoystickButton10)==10,"Menu logical index");
+                 Check(Bit(1,0) && !Bit(1,10),"A is not Menu");
+                 Check(Bit(1<<10,10) && !Bit(1<<10,0),"Menu cannot submit as A");
+                 Check(!Bit(1,-1) && !Bit(1,20),"bounds");
+                 Check(Bit((1<<0)&~0,0),"A rising edge");
+                 Check(!Bit(1&~1,0),"held A not repeated as edge");
+                 Check(Bit(1&~0,0),"A falling edge");
+                 Console.WriteLine("IOS_INPUT_POLICY_OK: logical button and edge checks");
+                 return 0;
+              }
+          }
+          POLISH_SOURCE_EOF
+          python3 "$RUNNER_TEMP/megabonk-polish/apply_polish.py" work/workspace/Assets "$RUNNER_TEMP/megabonk-polish"
+
+
       - name: Setup .NET for desktop integration cleanup
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.428'
+
+      - name: Compile controller adapter and test logical mapping
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/polish-check"
+          cp "$RUNNER_TEMP/megabonk-polish/"{IosNativeInput.cs,UnityStubs.cs,PolicyTests.cs} "$RUNNER_TEMP/polish-check/"
+          cat > "$RUNNER_TEMP/polish-check/check.csproj" <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><DefineConstants>UNITY_IOS</DefineConstants></PropertyGroup></Project>
+          CSPROJ
+          dotnet run --project "$RUNNER_TEMP/polish-check/check.csproj"
+
 
       - name: Disable unsupported desktop integrations (preserve game API)
         run: |
@@ -1483,6 +1860,55 @@ jobs:
           esac
           echo "HOST_ARCH=$host" >> "$GITHUB_ENV"
           echo "Host architecture: $host; iOS target: arm64"
+
+      - name: Check native controller and haptic bridge with iPhone SDK
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/IosNativeInput-check.mm" <<'NATIVE_CHECK_EOF'
+          #import <Foundation/Foundation.h>
+          #import <GameController/GameController.h>
+          #import <UIKit/UIKit.h>
+          
+          static UIImpactFeedbackGenerator *impact;
+          
+          extern "C" int MegabonkSampleGamepad(float *axes, int *buttons)
+          {
+              if (!axes || !buttons) return 0;
+              for (int i=0;i<8;i++) axes[i]=0;
+              *buttons=0;
+              GCExtendedGamepad *pad=nil;
+              for (GCController *controller in GCController.controllers) {
+                  if (controller.extendedGamepad) { pad=controller.extendedGamepad; break; }
+              }
+              if (!pad) return 0;
+              axes[0]=pad.leftThumbstick.xAxis.value;
+              axes[1]=pad.leftThumbstick.yAxis.value;
+              axes[2]=pad.dpad.xAxis.value;
+              axes[3]=pad.dpad.yAxis.value;
+              axes[4]=pad.rightThumbstick.xAxis.value;
+              axes[5]=-pad.rightThumbstick.yAxis.value; // Unity camera expects down positive.
+              axes[6]=pad.leftTrigger.value;
+              axes[7]=pad.rightTrigger.value;
+              // Stable logical gamepad positions; no legacy Unity joystick index assumption.
+              GCControllerButtonInput *keys[12]={pad.buttonA,pad.buttonB,pad.buttonX,pad.buttonY,
+                pad.leftShoulder,pad.rightShoulder,pad.leftTrigger,pad.rightTrigger,
+                pad.leftThumbstickButton,pad.rightThumbstickButton,pad.buttonMenu,pad.buttonOptions};
+              for (int i=0;i<12;i++) if (keys[i].pressed) *buttons |= 1<<i;
+              return 1;
+          }
+          extern "C" void MegabonkPlayHaptic(float strength)
+          {
+              if (!NSThread.isMainThread || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive ||
+                  !(strength>0.0f)) return;
+              strength=MIN(1.0f,strength);
+              if (!impact) impact=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+              [impact impactOccurredWithIntensity:strength];
+              [impact prepare];
+          }
+          NATIVE_CHECK_EOF
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang++ -fobjc-arc -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" "$RUNNER_TEMP/IosNativeInput-check.mm"
+
 
       - name: Check secrets and disk
         env:
@@ -2779,6 +3205,372 @@ jobs:
           echo "Packages manifest:"
           cat "$PROJ/Packages/manifest.json"
 
+      - name: Apply isolated iOS controller, haptics and overlay polish
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/megabonk-polish"
+          cat > "$RUNNER_TEMP/megabonk-polish/IosNativeInput.cs" <<'POLISH_SOURCE_EOF'
+          using System;
+          using UnityEngine;
+          #if UNITY_IOS && !UNITY_EDITOR
+          using System.Runtime.InteropServices;
+          #endif
+          
+          internal static class IosNativeInput
+          {
+              private static readonly float[] axes = new float[8];
+              private static bool connected, failed, hapticsFailed;
+              private static int mask, previousMask, sampledFrame = -1;
+              private static float lastHaptic = -100f;
+          
+          #if UNITY_IOS && !UNITY_EDITOR
+              [DllImport("__Internal")] private static extern int MegabonkSampleGamepad([Out] float[] axes, out int buttons);
+              [DllImport("__Internal")] private static extern void MegabonkPlayHaptic(float strength);
+          #endif
+              internal static void Sample()
+              {
+                  if (sampledFrame == Time.frameCount) return;
+                  sampledFrame = Time.frameCount;
+                  bool wasConnected = connected;
+                  previousMask = mask;
+                  mask = 0;
+                  connected = false;
+                  Array.Clear(axes, 0, axes.Length);
+          #if UNITY_IOS && !UNITY_EDITOR
+                  if (failed || !Application.isFocused) return;
+                  try { connected = MegabonkSampleGamepad(axes, out mask) != 0; }
+                  catch (Exception ex) {
+                      failed = true;
+                      Debug.LogWarning("[IosGamepad] Native input unavailable, retaining legacy/touch: " + ex.Message);
+                  }
+          #endif
+                  if (!connected) mask = 0;
+                  else if (!wasConnected) previousMask = mask; // ignore buttons held while connecting
+              }
+              internal static bool Connected { get { Sample(); return connected; } }
+              internal static Vector2 Move { get { Sample(); return new Vector2(axes[0],axes[1]); } }
+              internal static Vector2 Dpad { get { Sample(); return new Vector2(axes[2],axes[3]); } }
+              internal static Vector2 Look { get { Sample(); return new Vector2(axes[4],axes[5]); } }
+              internal static int Buttons { get { Sample(); return mask; } }
+          
+              private static int Index(KeyCode key) => (int)key-(int)KeyCode.JoystickButton0;
+              private static bool Bit(int bits,int index) => index>=0 && index<20 && (bits&(1<<index))!=0;
+          
+              internal static bool GetKey(KeyCode key)
+              {
+                  Sample();
+                  if (!connected) return Input.GetKey(key);
+                  return Bit(mask,Index(key)); // suppress mis-mapped legacy gamepad/keyboard events on iOS
+              }
+              internal static bool GetKeyDown(KeyCode key)
+              {
+                  Sample();
+                  if (!connected) return Input.GetKeyDown(key);
+                  return Bit(mask & ~previousMask,Index(key));
+              }
+              internal static bool GetKeyUp(KeyCode key)
+              {
+                  Sample();
+                  int i=Index(key);
+                  if (connected || Bit(previousMask,i)) return Bit(previousMask & ~mask,i);
+                  return Input.GetKeyUp(key);
+              }
+              internal static float GetAxisRaw(string axis)
+              {
+                  Sample();
+                  if (!connected) return Input.GetAxisRaw(axis);
+                  if (axis=="NativeAimTrigger") return axes[6];
+                  if (axis=="NativeMapTrigger") return axes[7];
+                  return 0f; // native sticks/dpad are sampled separately
+              }
+              internal static float GetAxis(string axis)
+              {
+                  if (!Connected) return Input.GetAxis(axis);
+                  return GetAxisRaw(axis);
+              }
+              internal static bool HapticsAvailable
+              {
+                  get {
+          #if UNITY_IOS && !UNITY_EDITOR
+                      return !hapticsFailed && Application.isFocused;
+          #else
+                      return false;
+          #endif
+                  }
+              }
+              internal static void Haptic(float strength)
+              {
+          #if UNITY_IOS && !UNITY_EDITOR
+                  if (!HapticsAvailable || strength<=0f || Time.realtimeSinceStartup-lastHaptic<.10f) return;
+                  try {
+                      MegabonkPlayHaptic(Mathf.Clamp01(strength));
+                      lastHaptic=Time.realtimeSinceStartup;
+                  } catch (Exception ex) {
+                      // A missing feedback API must not disable input or gameplay.
+                      hapticsFailed = true;
+                      Debug.LogWarning("[IosHaptics] Pulse unavailable: "+ex.Message);
+                      lastHaptic=Time.realtimeSinceStartup;
+                  }
+          #endif
+              }
+          }
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/IosNativeInput.mm" <<'POLISH_SOURCE_EOF'
+          #import <Foundation/Foundation.h>
+          #import <GameController/GameController.h>
+          #import <UIKit/UIKit.h>
+          
+          static UIImpactFeedbackGenerator *impact;
+          
+          extern "C" int MegabonkSampleGamepad(float *axes, int *buttons)
+          {
+              if (!axes || !buttons) return 0;
+              for (int i=0;i<8;i++) axes[i]=0;
+              *buttons=0;
+              GCExtendedGamepad *pad=nil;
+              for (GCController *controller in GCController.controllers) {
+                  if (controller.extendedGamepad) { pad=controller.extendedGamepad; break; }
+              }
+              if (!pad) return 0;
+              axes[0]=pad.leftThumbstick.xAxis.value;
+              axes[1]=pad.leftThumbstick.yAxis.value;
+              axes[2]=pad.dpad.xAxis.value;
+              axes[3]=pad.dpad.yAxis.value;
+              axes[4]=pad.rightThumbstick.xAxis.value;
+              axes[5]=-pad.rightThumbstick.yAxis.value; // Unity camera expects down positive.
+              axes[6]=pad.leftTrigger.value;
+              axes[7]=pad.rightTrigger.value;
+              // Stable logical gamepad positions; no legacy Unity joystick index assumption.
+              GCControllerButtonInput *keys[12]={pad.buttonA,pad.buttonB,pad.buttonX,pad.buttonY,
+                pad.leftShoulder,pad.rightShoulder,pad.leftTrigger,pad.rightTrigger,
+                pad.leftThumbstickButton,pad.rightThumbstickButton,pad.buttonMenu,pad.buttonOptions};
+              for (int i=0;i<12;i++) if (keys[i].pressed) *buttons |= 1<<i;
+              return 1;
+          }
+          extern "C" void MegabonkPlayHaptic(float strength)
+          {
+              if (!NSThread.isMainThread || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive ||
+                  !(strength>0.0f)) return;
+              strength=MIN(1.0f,strength);
+              if (!impact) impact=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+              [impact impactOccurredWithIntensity:strength];
+              [impact prepare];
+          }
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/IosNativeFrameworks.cs" <<'POLISH_SOURCE_EOF'
+          #if UNITY_EDITOR && UNITY_IOS
+          using UnityEditor;
+          using UnityEditor.Callbacks;
+          using UnityEditor.iOS.Xcode;
+          using System.IO;
+          
+          internal static class IosNativeFrameworks
+          {
+              [PostProcessBuild(900)]
+              internal static void Link(BuildTarget target,string path)
+              {
+                  if (target != BuildTarget.iOS) return;
+                  var file=PBXProject.GetPBXProjectPath(path);
+                  var project=new PBXProject();
+                  project.ReadFromFile(file);
+                  var runtime=project.GetUnityFrameworkTargetGuid();
+                  project.AddFrameworkToProject(runtime,"GameController.framework",false);
+                  project.AddFrameworkToProject(runtime,"UIKit.framework",false);
+                  project.WriteToFile(file);
+              }
+          }
+          #endif
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/IosPolishVisuals.cs" <<'POLISH_SOURCE_EOF'
+          #if UNITY_EDITOR
+          using System.Linq;
+          using UnityEditor;
+          using UnityEngine;
+          using UnityEngine.Rendering.PostProcessing;
+          
+          internal static class IosPolishVisuals
+          {
+              internal static void Apply()
+              {
+                  var profiles = AssetDatabase.FindAssets("t:PostProcessProfile")
+                      .Select(g => AssetDatabase.LoadAssetAtPath<PostProcessProfile>(AssetDatabase.GUIDToAssetPath(g)))
+                      .Where(p => p != null && (p.name == "PP" || p.name == "PPMenu")).ToArray();
+                  if (profiles.Length != 2 || profiles.Count(p => p.name == "PP") != 1 || profiles.Count(p => p.name == "PPMenu") != 1 ||
+                      profiles.Any(p => !p.TryGetSettings<ColorGrading>(out var unused)))
+                  {
+                      Debug.LogWarning("[IosPolish] Exact two grading profiles not found; original visuals retained.");
+                      return;
+                  }
+                  foreach (var p in profiles)
+                  {
+                      p.TryGetSettings<ColorGrading>(out var grading);
+                      grading.active = true;
+                      grading.enabled.Override(true);
+                      grading.gradingMode.Override(GradingMode.HighDefinitionRange);
+                      grading.postExposure.Override(.35f);
+                      grading.gamma.Override(new Vector4(1f,1f,1f,.08f));
+                      EditorUtility.SetDirty(grading);
+                      EditorUtility.SetDirty(p);
+                  }
+                  AssetDatabase.SaveAssets();
+                  Debug.Log("[IosPolish] Matched PP and PPMenu; existing brighter-profile experiment applied.");
+              }
+          }
+          #endif
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/apply_polish.py" <<'POLISH_SOURCE_EOF'
+          from pathlib import Path
+          import re,sys
+          
+          def apply(root, source):
+              root=Path(root);source=Path(source)
+              names=["AndroidNativeInput.cs","AndroidDeviceInput.cs","AndroidTouchControls.cs","InputSetting.cs",
+                     "PlayerInput.cs","CFControlSettings.cs","ConfigSettingsUtility.cs","ControllerShaker.cs",
+                     "AndroidControllerVibration.cs","LevelupScreen.cs","CurrentSettings.cs"]
+              paths={}
+              for n in names:
+                  matches=list(root.rglob(n))
+                  if len(matches)!=1: raise ValueError(f"Expected one {n}; found {len(matches)}")
+                  paths[n]=matches[0]
+              files={n:p.read_text() for n,p in paths.items()}
+              def replace(name,old,new,expected=1):
+                  c=files[name]
+                  if c.count(old)!=expected: raise ValueError(f"{name}: expected {expected} exact anchors, got {c.count(old)}: {old[:70]}")
+                  files[name]=c.replace(old,new)
+              # Physical gamepad sampling uses the Apple extended gamepad API; do not mix
+              # mis-mapped legacy joystick or keyboard emulation with the recognized device.
+              name="AndroidDeviceInput.cs"
+              old='''            Debug.LogWarning("Android device input unavailable; using Unity input: " + error.Message);
+                  }
+          #endif
+              }'''
+              new='''            Debug.LogWarning("Android device input unavailable; using Unity input: " + error.Message);
+                  }
+          #elif UNITY_IOS && !UNITY_EDITOR
+                  IosNativeInput.Sample();
+                  if (IosNativeInput.Connected)
+                  {
+                      Move = CombineMovement(IosNativeInput.Move, IosNativeInput.Dpad);
+                      Look = FilterLook(IosNativeInput.Look);
+                      HasControllerAxes = HasControllerLook = true;
+                      ControllerButtons = IosNativeInput.Buttons;
+                  }
+          #endif
+              }'''
+              replace(name,old,new)
+              # On iOS use standardized positions for sampled gameplay and the UI.
+              for name in ("AndroidNativeInput.cs","InputSetting.cs","PlayerInput.cs"):
+                  files[name],n=re.subn(r"(?<![\w.])Input\.(GetKeyDown|GetKeyUp|GetKey|GetAxisRaw|GetAxis)\b",r"IosNativeInput.\1",files[name])
+                  if n<3:raise ValueError(f"{name}: expected legacy input sites")
+              name="AndroidNativeInput.cs"
+              replace(name,'''if (Matches(action, "UISubmit"))
+          		{
+          			// Match the Submit axis used by Unity's StandaloneInputModule.''','''if (Matches(action, "UISubmit"))
+          		{
+          			if (IosNativeInput.Connected) return joystickQuery(SwapMenuButtons ? KeyCode.JoystickButton1 : KeyCode.JoystickButton0);
+          			// Match the Submit axis used by Unity's StandaloneInputModule.''')
+              replace(name,'''public override bool GetButtonDown(string buttonName)
+          	{
+          		// StandaloneInputModule''','''public override bool GetButtonDown(string buttonName)
+          	{
+          		if (IosNativeInput.Connected)
+          		{
+          			if (AndroidControllerBindings.IsListening) return false;
+          			if (string.Equals(buttonName, "Submit", StringComparison.OrdinalIgnoreCase))
+          				return IosNativeInput.GetKeyDown(AndroidNativeInput.SwapMenuButtons ? KeyCode.JoystickButton1 : KeyCode.JoystickButton0);
+          			if (string.Equals(buttonName, "Cancel", StringComparison.OrdinalIgnoreCase))
+          				return IosNativeInput.GetKeyDown(AndroidNativeInput.SwapMenuButtons ? KeyCode.JoystickButton0 : KeyCode.JoystickButton1);
+          			return false; // navigation vectors come through GetAxisRaw, not phantom legacy buttons
+          		}
+          		// StandaloneInputModule''')
+              # Existing touch layout remains untouched when no recognized controller exists.
+              name="CFControlSettings.cs"
+              replace(name,"\t\tpublic int touch_controls;\n#endif","\t\tpublic int touch_controls;\n#endif\n\t\tpublic int auto_hide_touch = 1;")
+              name="AndroidTouchControls.cs"
+              replace(name,"        bool shouldShow = enabled && canPlay;",'''        bool hideForController = IosNativeInput.Connected &&
+                                   SaveManager.Instance?.config?.cfControlSettings?.auto_hide_touch == 1;
+                  bool shouldShow = enabled && canPlay && !hideForController;''')
+              replace(name,"if (enabled && inRun) stick.TrackWhileHidden();","if (enabled && inRun && !hideForController) stick.TrackWhileHidden();")
+              name="ConfigSettingsUtility.cs"
+              replace(name,'\t\t\tif (s == "touch_controls") return AndroidControlText.TouchControls;','''			if (s == "touch_controls") return AndroidControlText.TouchControls;
+          			if (s == "auto_hide_touch") return "Hide touch controls with controller";
+          			if (s == "controller_vibration") return "Haptic feedback";''')
+              # Persist the new optional toggle using the existing save system.
+              name="CurrentSettings.cs"
+              replace(name,'		switch (name)\n		{','		switch (name)\n		{\n			case "auto_hide_touch": if (!Equals(value, oldValue)) SaveManager.Instance?.SaveConfig(); break;')
+              # The existing vibration slider already has the 0–1 range and zero is off.
+              name="AndroidControllerVibration.cs"
+              replace(name,"internal static bool Available() { return false; }","internal static bool Available() { return IosNativeInput.HapticsAvailable; }")
+              replace(name,"internal static void Shake(float i, float d) {}","internal static void Shake(float i, float d) { IosNativeInput.Haptic(i); }")
+              name="ControllerShaker.cs"
+              replace(name,"AndroidControllerVibration.Shake(intensity, duration);",
+                      "AndroidControllerVibration.Shake(Mathf.Clamp01(intensity * GetGlobalIntensity()), duration);")
+              name="LevelupScreen.cs"
+              replace(name,"if (isLevelingUp) A_LevelupEnabled?.Invoke();",
+                      "if (isLevelingUp) { A_LevelupEnabled?.Invoke(); ControllerShaker.Shake(0, .42f, .12f); }")
+              # ChestWindowUi already uses the same Shake callback; don't duplicate it.
+              # Verify all changes first, then write. A changed source fails in Linux preflight.
+              # New helpers live in assembly root (same Assembly-CSharp as existing input).
+              scripts=paths["AndroidNativeInput.cs"].parent
+              dests={"IosNativeInput.cs":scripts/"IosNativeInput.cs",
+                     "IosNativeInput.mm":root/"Plugins/iOS/IosNativeInput.mm",
+                     "IosNativeFrameworks.cs":root/"Editor/IosNativeFrameworks.cs",
+                     "IosPolishVisuals.cs":root/"Editor/IosPolishVisuals.cs"}
+              helpers={n:(source/n).read_text() for n in dests}
+              for n,p in dests.items():
+                  if p.exists():raise ValueError(f"Unexpected existing helper {n}")
+              for n,p in paths.items():p.write_text(files[n])
+              for n,p in dests.items():
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_text(helpers[n])
+              print("IOS_POLISH_PREP_OK: normalized controller, auto-hide, haptics, brighter-profile helper")
+          
+          if __name__=="__main__":apply(sys.argv[1],sys.argv[2])
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/UnityStubs.cs" <<'POLISH_SOURCE_EOF'
+          // Standalone compile-check stubs: not part of the Unity build.
+          namespace UnityEngine {
+            public enum KeyCode { JoystickButton0=330, JoystickButton1=331, JoystickButton10=340 }
+            public struct Vector2 { public Vector2(float x,float y){} }
+            public static class Time { public static int frameCount; public static float realtimeSinceStartup; }
+            public static class Application { public static bool isFocused=true; }
+            public static class Input {
+              public static bool GetKey(KeyCode k)=>false;
+              public static bool GetKeyDown(KeyCode k)=>false;
+              public static bool GetKeyUp(KeyCode k)=>false;
+              public static float GetAxis(string s)=>0;
+              public static float GetAxisRaw(string s)=>0;
+            }
+            public static class Debug { public static void LogWarning(string x){} }
+            public static class Mathf { public static float Clamp01(float x)=>System.Math.Clamp(x,0f,1f); }
+          }
+          POLISH_SOURCE_EOF
+          cat > "$RUNNER_TEMP/megabonk-polish/PolicyTests.cs" <<'POLISH_SOURCE_EOF'
+          using System;
+          using System.Reflection;
+          using UnityEngine;
+          class PolicyTests {
+              static void Check(bool ok,string label) { if (!ok) throw new Exception(label); }
+              static int Index(KeyCode key) => (int)typeof(IosNativeInput).GetMethod("Index",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{key});
+              static bool Bit(int bits,int button) => (bool)typeof(IosNativeInput).GetMethod("Bit",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bits,button});
+              static int Main() {
+                 Check(Index(KeyCode.JoystickButton0)==0,"A logical index");
+                 Check(Index(KeyCode.JoystickButton1)==1,"B logical index");
+                 Check(Index(KeyCode.JoystickButton10)==10,"Menu logical index");
+                 Check(Bit(1,0) && !Bit(1,10),"A is not Menu");
+                 Check(Bit(1<<10,10) && !Bit(1<<10,0),"Menu cannot submit as A");
+                 Check(!Bit(1,-1) && !Bit(1,20),"bounds");
+                 Check(Bit((1<<0)&~0,0),"A rising edge");
+                 Check(!Bit(1&~1,0),"held A not repeated as edge");
+                 Check(Bit(1&~0,0),"A falling edge");
+                 Console.WriteLine("IOS_INPUT_POLICY_OK: logical button and edge checks");
+                 return 0;
+              }
+          }
+          POLISH_SOURCE_EOF
+          python3 "$RUNNER_TEMP/megabonk-polish/apply_polish.py" work/workspace/Assets "$RUNNER_TEMP/megabonk-polish"
+
+
       - name: Setup .NET for desktop integration cleanup
         uses: actions/setup-dotnet@v4
         with:
@@ -3228,7 +4020,7 @@ jobs:
                 if (scenes.Count == 0) { Debug.LogError("[RouteA] No enabled scenes"); EditorApplication.Exit(1); return; }
                 PlayerSettings.companyName = "Alfaiz";
                 PlayerSettings.productName = "Megabonk";
-                PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
+                PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
                 PlayerSettings.allowedAutorotateToPortrait = false;
                 PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
                 PlayerSettings.allowedAutorotateToLandscapeLeft = true;
@@ -3239,6 +4031,7 @@ jobs:
                 PlayerSettings.iOS.targetOSVersionString = "15.0";
                 PlayerSettings.iOS.appleEnableAutomaticSigning = false;
                 PlayerSettings.iOS.appleDeveloperTeamID = string.Empty;
+                IosPolishVisuals.Apply();
                 EnsureActiveLocalizationSettings();
                 try { BuildIosAddressables(); }
                 catch (Exception ex) {
@@ -3671,6 +4464,19 @@ jobs:
           if [ -z "$app_path" ]; then echo "::error::No .app found"; find derived/Build/Products -maxdepth 3 || true; exit 1; fi
           echo "App: $app_path"
           test -f "$app_path/Info.plist"
+          python3 - "$app_path/Info.plist" <<'PY'
+          import plistlib,sys
+          from pathlib import Path
+          path=Path(sys.argv[1])
+          raw=path.read_bytes()
+          info=plistlib.loads(raw)
+          orientations=["UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]
+          for key in ("UISupportedInterfaceOrientations","UISupportedInterfaceOrientations~iphone","UISupportedInterfaceOrientations~ipad"):
+              info[key]=orientations
+          path.write_bytes(plistlib.dumps(info,fmt=plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML))
+          assert plistlib.loads(path.read_bytes())["UISupportedInterfaceOrientations"]==orientations
+          print("IOS_LANDSCAPE_OK: both landscape orientations")
+          PY
           # Expose Documents (boot.log) in Files app; must be before signing.
           for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
             /usr/libexec/PlistBuddy -c "Set :$key true" "$app_path/Info.plist" 2>/dev/null || \
