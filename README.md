@@ -67,7 +67,7 @@ Haptic feedback has been verified on an iPhone. Controller support uses a fixed 
 
 ### Mod support
 
-The native startup launcher includes **Play**, **Mods** and **Settings**. Import converted ZIPs via Files, search the installed library, enable or disable individual packages, or delete imported copies. Skins remain separate from the game. Gameplay packages apply after a full restart and are not eligible for community leaderboard scores.
+The native startup launcher includes **Play**, **Mods** and **Settings**. Import converted ZIPs via Files, search the installed library, enable or disable individual packages, or delete imported copies. Up to three skins (one per character) and four gameplay packages can be enabled. **Play without mods** stages a clean session on the next restart without deleting selections. Skins remain separate from the game. Gameplay packages apply after a full restart and are not eligible for community leaderboard scores.
 
 The [Convert Mod for iOS workflow](.github/workflows/skin-converter.yml) runs on Linux and defaults to experimental full-content conversion. Enable **Skin only** for visual replacements. It supports compatible Windows CustomCharacterCreator packages, selected iOS-ready OpenBonk content formats and bounded Lua hooks; no new IPA is required to import compatible converted ZIPs into the current runtime.
 
@@ -83,6 +83,10 @@ The [Convert Mod for iOS workflow](.github/workflows/skin-converter.yml) runs on
 Full content conversion is experimental, and not every Windows mod is compatible. Native PC DLLs, arbitrary Windows scripting and custom maps are unsupported. Compatible weapon behavior uses native host effects; it is not an exact reproduction of every PC mod script. The conversion report describes adaptations and visual-only fallbacks.
 
 See the [mod compatibility and conversion guide](tools/ios-features/mod-expansion/README.md) and the [feature guide](tools/ios-features/README.md).
+
+### Save management and community leaderboard
+
+Launcher Settings includes progress backup and restore, sanitized diagnostic export and optional automatic score submission. The community leaderboard separates normal and cosmetic-modified runs; gameplay-modified runs cannot submit competitive scores. It is opt-in and does not offer cheat-proof guarantees. A builder may leave the leaderboard URL blank or deploy a dedicated Cloudflare Worker/D1 service using their own account.
 
 ### Graphics and settings
 
@@ -202,9 +206,16 @@ Development requires:
 - Unity with iOS build support, Xcode and a suitable development environment.
 - An iOS device for runtime validation.
 
-**Build your own IPA using GitHub Actions:** [Personal build guide](docs/BUILD_IOS.md) · [Download the workflow](.github/workflows/build-ios.yml).
+**Build your own IPA using GitHub Actions:** [Personal build guide](docs/BUILD_IOS.md).
 
-The workflow uses the device-tested reconstruction pipeline, with an ARM macOS runner as default and Intel as an alternative. Supply one ZIP of the complete compatible Steam game folder and your Unity credentials as described in the guide. The workflow is configured for personal build output through GitHub Actions artifacts. See the guide for the repository setup and required secrets. The updated single-ZIP template preserves the device-tested feature source and has passed local input fixtures and source checks; a fresh end-to-end IPA build with this exact template remains to be verified.
+| Workflow on `main` | Purpose |
+| :--- | :--- |
+| [Build Megabonk iOS](.github/workflows/build-ios.yml) | One complete game ZIP; build IPA, deploy optional leaderboard, or run source-only tests |
+| [Convert Mod for iOS](.github/workflows/skin-converter.yml) | Experimental full-content conversion or optional skin-only conversion; no game ZIP needed |
+
+Copy the workflows into a private personal build repository. The original iOS proof workflows remain development diagnostics only.
+
+The workflow uses the device-tested reconstruction pipeline, with an ARM macOS runner as default and Intel as an alternative. Supply one ZIP of the complete compatible Steam game folder and your Unity credentials as described in the guide. The workflow is configured for personal build output through GitHub Actions artifacts. See the guide for the repository setup and required secrets. The updated single-ZIP template preserves the device-tested feature source and has passed local input fixtures and [GitHub Linux regression checks](https://github.com/alfaizusman/megabonk-ios/actions/runs/52802493903); a fresh end-to-end IPA build with this exact template remains to be verified.
 
 **No original game files or downloadable game IPA are provided by this repository.** The standalone on-device data importer is still experimental. The current build method reconstructs and compiles the game for iOS using the owner's supplied files.
 
@@ -235,7 +246,7 @@ One known nonfatal controller settings warning remains. Further verification is 
 - [x] Fix procedural Forest map generation.
 - [x] Verify active gameplay on an iPhone.
 - [ ] Test additional maps, stages, characters and bosses.
-- [ ] Validate progression, saving and longer gameplay sessions.
+- [ ] Validate progression and save stability over longer gameplay sessions.
 - [ ] Test across more iPhone and iPad models.
 - [ ] Benchmark memory use, graphics settings and frame-rate stability.
 - [x] Provide a personal build workflow template.
@@ -245,7 +256,7 @@ One known nonfatal controller settings warning remains. Further verification is 
 - [x] Verify controller support with fixed mapping and touch-control auto-hide on device.
 - [x] Add a native launcher and runtime skin import.
 - [x] Verify converted rigged skins on iPhone across multiple packs.
-- [x] Provide a separate Linux skin converter for compatible Windows skin ZIPs.
+- [x] Provide a separate Linux mod converter with skin-only and experimental full-content modes.
 - [x] Verify model-only extraction through the regular converter.
 - [ ] Broaden skin compatibility and verify additional models on device.
 - [x] Improve safe-area handling for HUD elements near rounded screen corners.

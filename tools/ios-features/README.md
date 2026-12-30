@@ -13,7 +13,7 @@ No game assets, binaries, user data or service credentials belong in source cont
 
 ## Use the main workflow
 
-1. In the private Megabonk build repository, select **Megabonk iOS Build** and choose `main`.
+1. Copy the public single-ZIP workflow into a private personal build repository. Select **Build Megabonk iOS** and choose `main`.
 2. For leaderboard deployment, create a Cloudflare Free account and enable a free workers.dev subdomain in Workers & Pages. Create a scoped custom API token with Account / Workers Scripts / Edit and Account / D1 / Edit permissions limited to the account. Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as Actions secrets. Do not paste these into workflow inputs or logs.
 3. Run with `operation: deploy-leaderboard`. This is a Linux-only deployment; it creates or reuses a dedicated D1 database, applies schema migrations, deploys a Worker, and verifies health and rankings through read-only requests. Copy the public origin shown in the run summary. Never use a live fake score to test.
 4. Run with `operation: build-ipa`, the default ARM Mac host, and `leaderboard_api_url` set to that origin (or repository variable `LEADERBOARD_API_URL`). If blank, leaderboard networking is disabled. Existing game and Unity secrets are unchanged.
