@@ -10,8 +10,8 @@ not need to be recompiled for each skin.
 - ZIP containing one or more `.custom.json` **soloSkin** manifests and
   their paired UnityFS bundles (extensionless bundle files).
 - Existing character skins; retain the original target character.
-- Visual assets only. Full custom characters, weapons, passives, scripts,
-  Windows DLLs and embedded audio/video are outside scope.
+- Full custom-character manifests can be scanned for independent rigged visual models and declared skin variants. The converter extracts only visual assets and retargets these models to the selected vanilla character.
+- Compatible manifests can appear in any folder of the ZIP. Unrelated binaries and unsupported manifests are skipped. Models requiring gameplay scripts, external packages, unsupported components or unresolved references cannot be converted. Full custom characters, weapons, passives, Lua, Windows DLLs and embedded audio/video are not imported into the game.
 
 Only use your own authorized mod files. Keep them and converted outputs
 in your personal repository; do not redistribute third-party mods without
@@ -36,7 +36,7 @@ skin ZIP URL in **skin_zip_url**. Workflow inputs are visible in the run
 metadata; do not enter credentials or private signed links here. Ubuntu 24.04
 is the default. Leave **manifest** blank to convert every compatible soloSkin
 variant in the ZIP (up to eight), or specify its exact `.custom.json`
-archive path to convert only one. No game ZIP or Xcode is required.
+archive path to select a manifest. Choose **model_target** for visual-only extraction from full custom characters (default Sir Oofie); existing standalone skins retain their original target. No game ZIP or Xcode is required.
 
 Download the **Converted-iOS-skins** artifact. Extract the outer Actions
 archive and keep the individual `*-iOS.zip` packages intact. In a
@@ -53,16 +53,15 @@ Support and a valid license are required.
 ```sh
 python -m pip install -r requirements.txt
 python inspect_skin.py /path/to/skin.zip
-python -m unittest -v test_skin_proof.py test_convert_batch.py
-python convert_batch.py /path/to/skin.zip --plan-only
+python -m unittest -v test_skin_proof.py test_convert_batch.py test_visual_extract.py
+python convert_batch.py /path/to/skin.zip --model-target SirOofie --plan-only
 python convert_batch.py /path/to/skin.zip \
   --assetripper /path/to/AssetRipper.GUI.Free \
   --unity /path/to/Unity \
   --work /path/to/new-private-working-directory
 ```
 
-The converter rebuilds for iOS rather than relabeling Windows files, keeps
-the original manifest, and checks the resulting bundle target, references,
+The converter rebuilds for iOS rather than relabeling Windows files, keeps the original standalone skin metadata (or creates visual-only metadata for an extracted model), and checks the resulting bundle target, references,
 mesh and animation counts. It uses a bounded toon shader that preserves
 the textures and avoids the overexposed Standard fallback observed on
 iPhone. The shader is a practical visual fallback, not an exact
@@ -72,12 +71,12 @@ Multiple independent skin packs have been converted with the Linux workflow,
 and two packs have been imported and played successfully on iPhone, including
 the character selection preview and active Forest gameplay. A standalone
 model extracted from a full custom-character mod has also passed the regular
-converter after being repackaged as a visual-only `soloSkin`. The converter
-still does not automatically turn full character mods into skins. Broader pack
-compatibility, custom physics, hats and animation fidelity remain experimental.
+converter after being repackaged as a visual-only `soloSkin`. Automatic model-only extraction has now passed local inspection and game-independent project preparation on two full-character packs; the generic path still needs an end-to-end iOS runner and device test. It does not implement custom character mechanics. Broader pack compatibility, custom physics, hats and animation fidelity remain experimental.
 A fresh end-to-end run of the combined single-ZIP public IPA builder remains
 pending.
 
 See [runtime integration](runtime/README.md) for source details. Built on
 the repository's existing AssetRipper tools and the
 [CustomCharacterCreator format](https://github.com/PeterMoras/MEGABONK_CustomCharacterLoader).
+
+For mixed archives, the conversion report lists matched variants, successful output files, and skipped or rejected entries. Up to eight compatible variants are converted per run. The iPhone importer still limits each converted skin to 64 MiB. A ZIP without a supported manifest and independent visual rig is not a supported skin package.
