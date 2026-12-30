@@ -1,12 +1,12 @@
 # Build Megabonk iOS using GitHub Actions
 
-This is a **personal builder for a compatible, legally obtained copy of Megabonk**. It reconstructs the game for iOS from your own PC files. The public project does not distribute game archives, compiled game IPAs, or credentials. The current template is based on the pipeline that successfully ran on iPhone 15; the new artifact-only packaging and privacy gates were validated offline. A fresh end-to-end run of this exact template is still pending.
+This is a **personal builder for a compatible, legally obtained copy of Megabonk**. It reconstructs the game for iOS from your own PC files. The public project does not distribute game archives, compiled game IPAs, or credentials. The current template is based on the pipeline that successfully ran on iPhone 15; the single-ZIP input and source overlays were validated offline. A fresh end-to-end run of this exact template is still pending.
 
 ## 1. Create a private repository
 
 Create a new repository in your own GitHub account, choose **Private**, and initialize it with a README. Do not fork this repository into a public fork to build the game. A private repository is required because both the logs and resulting IPA must remain private.
 
-Open [build-ios.yml](../.github/workflows/build-ios.yml), choose Raw to copy its contents, and create **`.github/workflows/build-ios.yml`** in your new private repository. The workflow fetches the pinned public source/tools itself; copying the entire source repository is not necessary.
+Open [build-ios.yml](../.github/workflows/build-ios.yml), choose Raw to copy its contents, and create **`.github/workflows/build-ios.yml`** in your new private repository. The workflow fetches the pinned public reconstruction tools and iOS feature overlays itself; copying the entire source repository is not necessary. Copy the latest workflow, since older templates pin older features.
 
 ## 2. Prepare your own game files
 
@@ -39,13 +39,15 @@ Open the private repository's **Settings → Secrets and variables → Actions �
 | `GAME_ZIP_URL` | Authorized private direct-download URL for the complete game-folder ZIP |
 | `UNITY_EMAIL` | Your Unity account email |
 | `UNITY_PASSWORD` | Your Unity account password |
+| `LAUNCHER_ART_ZIP_URL` (optional) | Authorized private ZIP with home.jpg, skins.jpg, gameplay.jpg and settings.jpg |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (optional) | Only needed if you deploy your own dedicated leaderboard |
 
 Use your own authorized Unity account/license. Do not paste credentials in workflow files, screenshots, logs or issues. Build availability, Unity licensing and GitHub Actions minutes depend on your account.
 
 ## 4. Run the builder
 
 1. Open **Actions → Build Megabonk iOS → Run workflow**.
-2. Select `main` and choose `macos-latest` (default, device-proven ARM build), or `macos-26-intel` for the Intel runner.
+2. Select `main`, set `operation` to `build-ipa` and choose `macos-latest` (default, device-proven ARM build), or `macos-26-intel` for the Intel runner. Leave the leaderboard URL blank to disable online rankings, or supply your own dedicated HTTPS origin.
 3. Wait for the Linux full-input preflight, native Unity iOS export and Xcode compilation.
 
 The host can be Intel or ARM, but the exported app always targets **ARM64 iOS**. GitHub runner queue times are separate from actual compilation time. A failed input preflight avoids wasting a Mac build.
@@ -56,9 +58,17 @@ When the run completes successfully, open the run summary and download the **Meg
 
 Keep the repository private, do not publish or redistribute the IPA, and delete the artifact once it is no longer needed. The workflow uploads only the IPA to GitHub Actions, not to a third-party host.
 
-## Optional skin mods
+## Optional mods and launcher artwork
 
-The IPA build now includes the device-tested startup launcher and skin loader. No mods are embedded in the IPA. For compatible Windows `soloSkin` mods, copy [skin-converter.yml](../.github/workflows/skin-converter.yml) into your personal repository and follow the [skin converter guide](../tools/ios-skin/README.md). Download the converted ZIP separately and import it from the startup launcher. Enter the direct skin ZIP URL in the converter workflow's `skin_zip_url` input (visible in run metadata); only your existing Unity credentials are needed as secrets, not the game ZIP.
+Copy [skin-converter.yml](../.github/workflows/skin-converter.yml) into your personal repository. Run **Convert Mod for iOS** on main with the original authorized ZIP URL in `skin_zip_url` (visible in run metadata); only your existing Unity credentials are needed as secrets, not the game ZIP. Full content adaptation is the experimental default; check `skin_only` for visual-only packages. Download `Converted-iOS-mods` and import the individual converted ZIPs under Mods → Skins or Gameplay. Gameplay changes require a restart. See the [mod guide](../tools/ios-features/mod-expansion/README.md) for limits and tested examples.
+
+The startup launcher uses its available title artwork or safe gradient by default. Supply your own authorized four-image artwork ZIP through the optional secret to customize the backgrounds. Never commit third-party artwork or assets to public Git history.
+
+## Optional community leaderboard
+
+Use `operation: deploy-leaderboard` with your own Cloudflare account and a scoped Workers Scripts / D1 edit token. Enter your confirmed workers.dev subdomain (no account is preset). Copy the dedicated HTTPS origin from the deployment summary into `leaderboard_api_url` when building, or use the `LEADERBOARD_API_URL` repository variable. Leave it blank for offline-only behavior. See the [feature guide](../tools/ios-features/README.md) for detailed setup and the limitations of client-submitted scores.
+
+Use `operation: test-features` for Linux source-only tests without Unity credentials or game files.
 
 ## Troubleshooting
 

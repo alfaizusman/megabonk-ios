@@ -9,7 +9,7 @@
 
 **An unofficial native iOS port of Megabonk, built on [OpenBonk](https://github.com/martin2844/OpenBonk).**
 
-[Build guide](docs/BUILD_IOS.md) · [Status](#project-status) · [Features](#features) · [Controls](docs/CONTROLS_IOS.md) · [Skin mods](tools/ios-skin/README.md) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Credits](#credits)
+[Build guide](docs/BUILD_IOS.md) · [Status](#project-status) · [Features](#features) · [Controls](docs/CONTROLS_IOS.md) · [Mods](tools/ios-features/mod-expansion/README.md) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Credits](#credits)
 
 </div>
 
@@ -28,7 +28,7 @@ The aim is to retain the original game's gameplay and visual identity while maki
 ## Project status
 
 > **Playable iOS preview — December 30, 2026**  
-> Megabonk **1.0.69** now supports native touch controls, controllers, haptic feedback and runtime skin import. The first playable milestone was reached on December 29.
+> Megabonk **1.0.69** now supports native touch controls, controllers, haptic feedback, launcher-based mod management, save backups and an optional community leaderboard. The first playable milestone was reached on December 29.
 
 The current build progresses from startup through the main menu and character selection into a generated world, including combat, enemies, the HUD and on-screen controls. Two on-device Forest starts completed without logged errors.
 
@@ -50,7 +50,12 @@ This is a meaningful development milestone, not a claim that every level, charac
 | Controller support with fixed mapping; touch controls fade/hide automatically when a controller is connected | ✅ Working |
 | Native startup launcher and Files ZIP importer | ✅ Device-tested |
 | Optional custom character skins | ✅ Multiple skin packs verified in gameplay |
-| Windows-to-iOS skin converter | ✅ Successful conversions on Linux |
+| Windows-to-iOS mod converter | ✅ Skin and experimental content conversions verified |
+| Save backup / restore and sanitized logs | ✅ Verified on iPhone |
+| Community leaderboard | ✅ Verified on iPhone; opt-in |
+| Multi-mod library, individual toggles and deletion | ✅ Implemented; launcher layout polish ongoing |
+| Experimental custom characters, weapons and bounded Lua | ✅ Selected packages verified on iPhone |
+| Custom projectile visuals and jump animation | ✅ God of Death and Miku verified on iPhone |
 | Additional maps and boss encounters | 🔬 Testing pending |
 | Extended sessions and device coverage | 🔬 Testing pending |
 
@@ -60,22 +65,24 @@ The iOS adaptation enables touch-based menu navigation and brings the existing m
 
 Haptic feedback has been verified on an iPhone. Controller support uses a fixed mapping, and touch controls fade/hide automatically when a controller is connected. See the [iOS controls guide](docs/CONTROLS_IOS.md) for the input layout and test checklist.
 
-### Skin mods
+### Mod support
 
-The native startup launcher provides **Play** and **Mods**. Import a converted skin ZIP through the iOS Files picker, select the skin, then launch the game. The launcher disappears during gameplay. Skins remain separate from the game: choose **Use original skin** to restore the default appearance without reinstalling the IPA.
+The native startup launcher includes **Play**, **Mods** and **Settings**. Import converted ZIPs via Files, search the installed library, enable or disable individual packages, or delete imported copies. Skins remain separate from the game. Gameplay packages apply after a full restart and are not eligible for community leaderboard scores.
 
-The [skin converter workflow](.github/workflows/skin-converter.yml) rebuilds supported Windows CustomCharacterCreator `soloSkin` bundles for ARM64 iOS on a Linux runner. It does not require Xcode, a game archive or a new IPA build. ZIPs containing several compatible skin variants produce separate converted ZIPs.
+The [Convert Mod for iOS workflow](.github/workflows/skin-converter.yml) runs on Linux and defaults to experimental full-content conversion. Enable **Skin only** for visual replacements. It supports compatible Windows CustomCharacterCreator packages, selected iOS-ready OpenBonk content formats and bounded Lua hooks; no new IPA is required to import compatible converted ZIPs into the current runtime.
 
 **Quick start:**
 
-1. Add the converter workflow to your build repository and configure the Unity credentials described in the [skin guide](tools/ios-skin/README.md).
-2. Run **Convert Skin for iOS** with a direct ZIP URL in `skin_zip_url`.
-3. Download and extract the `Converted-iOS-skins` artifact; import the individual `*-iOS.zip` from the launcher.
-4. Select the corresponding in-game character and play.
+1. Copy the converter workflow to your personal private repository and add your Unity credentials.
+2. Run **Convert Mod for iOS** on `main` using the authorized original PC mod ZIP URL in `skin_zip_url`.
+3. Download the `Converted-iOS-mods` artifact and import individual ZIPs under **Skins** or **Gameplay** as appropriate.
+4. Enable your selection; restart when adding or changing gameplay mods.
 
-Multiple independent rigs and skins have been converted; two different skin packs have been seen working in active gameplay. A standalone visual model extracted from a full custom-character mod has passed the regular converter. The workflow can now automatically isolate compatible visual models and skin variants, using the `model_target` input to choose their existing character; full character mechanics remain unsupported. Automatic extraction passed local project preparation and still needs a fresh iOS conversion test. Custom stats, weapons, passives, Windows plug-ins, Lua and embedded audio/video are not supported. Individual skin compatibility can vary.
+**Verified examples:** God of Death's scythe, Miku-Miku Beam's blue projectiles and the corrected jump animation work on a physical iPhone. Older ZIPs need reconversion for the newer projectile visuals and metadata.
 
-See the [skin conversion and import guide](tools/ios-skin/README.md) for supported formats and limitations.
+Full content conversion is experimental, and not every Windows mod is compatible. Native PC DLLs, arbitrary Windows scripting and custom maps are unsupported. Compatible weapon behavior uses native host effects; it is not an exact reproduction of every PC mod script. The conversion report describes adaptations and visual-only fallbacks.
+
+See the [mod compatibility and conversion guide](tools/ios-features/mod-expansion/README.md) and the [feature guide](tools/ios-features/README.md).
 
 ### Graphics and settings
 
@@ -165,6 +172,9 @@ Unity exports an Xcode project, which is compiled for ARM64 iOS. The macOS build
 | Skin conversion | Linux platform rebuild and independent skin ZIP output |
 | Skin runtime loader | Multiple skin packs verified in iPhone gameplay |
 | Model-only adaptation | A custom-character model converted as a visual-only skin |
+| Expanded mod support | Independent characters, bounded Lua and native-host weapons |
+| Mod animation and projectile visuals | God of Death and Miku verified on iPhone |
+| Launcher and persistence | Mod manager, save backup, diagnostics and opt-in leaderboard |
 
 The development process deliberately separates build failures from runtime problems. Reproducing an issue, examining logs and validating targeted changes are preferred over speculative fixes.
 
@@ -172,7 +182,7 @@ The development process deliberately separates build failures from runtime probl
 
 ```text
 megabonk-ios/
-├── .github/       # IPA builder, skin converter and source checks
+├── .github/       # IPA builder, mod converter and source checks
 ├── unity/         # Unity source and overlay components
 ├── tools/         # Export, reconstruction and validation tooling
 ├── native/        # Native and platform-specific components
@@ -194,7 +204,7 @@ Development requires:
 
 **Build your own IPA using GitHub Actions:** [Personal build guide](docs/BUILD_IOS.md) · [Download the workflow](.github/workflows/build-ios.yml).
 
-The workflow uses the device-tested reconstruction pipeline, with an ARM macOS runner as default and Intel as an alternative. Supply one ZIP of the complete compatible Steam game folder and your Unity credentials as described in the guide. The workflow is configured for personal build output through GitHub Actions artifacts. See the guide for the repository setup and required secrets. The single-ZIP workflow template has been validated in preflight fixtures; a fresh end-to-end build with it remains to be verified.
+The workflow uses the device-tested reconstruction pipeline, with an ARM macOS runner as default and Intel as an alternative. Supply one ZIP of the complete compatible Steam game folder and your Unity credentials as described in the guide. The workflow is configured for personal build output through GitHub Actions artifacts. See the guide for the repository setup and required secrets. The updated single-ZIP template preserves the device-tested feature source and has passed local input fixtures and source checks; a fresh end-to-end IPA build with this exact template remains to be verified.
 
 **No original game files or downloadable game IPA are provided by this repository.** The standalone on-device data importer is still experimental. The current build method reconstructs and compiles the game for iOS using the owner's supplied files.
 
@@ -209,9 +219,12 @@ The workflow uses the device-tested reconstruction pipeline, with an ARM macOS r
 | Device combat and HUD | Observed |
 | Custom skin conversion and import | Passed on multiple skin packs |
 | Custom skin in character selection and gameplay | Verified on iPhone across two packs |
-| Model-only adaptation of a custom-character mod | Converter passed; device validation pending |
+| Model-only adaptation of a custom-character mod | Converter passed |
+| Full character weapon visuals | God of Death and Miku verified on iPhone |
+| Jump animation | Verified on iPhone |
+| Save backup, logs and optional leaderboard | Verified on iPhone |
 
-One known nonfatal controller settings warning remains. Further verification is needed for all maps, boss encounters, long sessions, save persistence and compatibility across devices.
+One known nonfatal controller settings warning remains. Further verification is needed for all maps, boss encounters, long sessions, broader mod compatibility and compatibility across devices.
 
 ## Roadmap
 
@@ -235,7 +248,11 @@ One known nonfatal controller settings warning remains. Further verification is 
 - [x] Provide a separate Linux skin converter for compatible Windows skin ZIPs.
 - [x] Verify model-only extraction through the regular converter.
 - [ ] Broaden skin compatibility and verify additional models on device.
-- [ ] Improve safe-area handling for HUD elements near rounded screen corners.
+- [x] Improve safe-area handling for HUD elements near rounded screen corners.
+- [x] Add experimental Lua, independent character and weapon support.
+- [x] Verify selected native projectile visuals and jump animation.
+- [x] Add save backup/restore, logs and optional community leaderboard.
+- [ ] Refine launcher safe-area layout and broaden mod compatibility.
 - [ ] Improve platform-specific polish and documentation.
 
 ## Reporting issues

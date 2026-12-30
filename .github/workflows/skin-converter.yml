@@ -1,21 +1,26 @@
-name: Convert Skin for iOS
+name: Convert Mod for iOS
 
-# Visual-only conversion: standalone skins and compatible extracted character models. No game files needed.
+# Default experimental content conversion; check skin_only for proven visual-only conversion. No game files needed.
 # Supply a ZIP you are authorized to convert via your own private input link.
 "on":
   workflow_dispatch:
     inputs:
       skin_zip_url:
-        description: Direct HTTPS link to a mod ZIP containing visual skins (visible in the workflow run)
+        description: Direct HTTPS link to an authorized mod ZIP (visible in the run)
         type: string
         required: true
+      skin_only:
+        description: Skin only (skip gameplay data; output visual replacements)
+        type: boolean
+        required: true
+        default: false
       manifest:
-        description: Optional exact .custom.json path (blank scans all compatible visual variants)
+        description: Optional exact .custom.json path (blank scans all compatible variants)
         type: string
         required: false
         default: ""
       model_target:
-        description: Replace this existing character for extracted full-character models only
+        description: Vanilla target for skin-only or visual fallback; ignored for full content
         type: choice
         required: true
         default: SirOofie
@@ -47,14 +52,26 @@ permissions:
 
 jobs:
   convert-skins:
-    name: Convert skin-only Unity bundles for iOS
+    name: Convert mods for iOS
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       SOURCE_SHA: 3231f23c7dffe0cbf0529197c6549749e62a1bfb
       SKIN_MANIFEST: ${{ inputs.manifest }}
       MODEL_TARGET: ${{ inputs.model_target }}
+      SKIN_ONLY: ${{ inputs.skin_only }}
     steps:
+      - name: Fetch pinned iOS feature source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q expansion-source
+          git -C expansion-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C expansion-source sparse-checkout init --cone
+          git -C expansion-source sparse-checkout set tools/ios-features/mod-expansion
+          git -C expansion-source fetch --depth 1 --filter=blob:none origin 30a038627055892de63f862127921b4dc9cbab7d
+          git -C expansion-source checkout -q --detach FETCH_HEAD
+          test "$(git -C expansion-source rev-parse HEAD)" = "30a038627055892de63f862127921b4dc9cbab7d"
       - name: Fetch pinned skin converter source
         shell: bash
         run: |
@@ -67,6 +84,13 @@ jobs:
           git -C skin-source checkout -q --detach FETCH_HEAD
           test "$(git -C skin-source rev-parse HEAD)" = "$SOURCE_SHA"
           test -f skin-source/tools/ios-skin/convert_batch.py
+          cp expansion-source/tools/ios-features/mod-expansion/jiggle_manifest.py skin-source/tools/ios-skin/
+          python3 skin-source/tools/ios-skin/jiggle_manifest.py skin-source/tools/ios-skin/visual_extract.py
+          cp expansion-source/tools/ios-features/mod-expansion/content_converter.py skin-source/tools/ios-skin/
+          cp expansion-source/tools/ios-features/mod-expansion/projectile_extract.py skin-source/tools/ios-skin/
+          cp expansion-source/tools/ios-features/mod-expansion/ProjectileTrail.shader skin-source/tools/ios-skin/
+          cp expansion-source/tools/ios-features/mod-expansion/test_content_converter.py skin-source/tools/ios-skin/
+          python3 skin-source/tools/ios-skin/content_converter.py --install-adapter skin-source/tools/ios-skin/prepare_conversion.py
 
       - uses: actions/setup-python@v5
         with:
@@ -78,26 +102,30 @@ jobs:
           set -euo pipefail
           python -m pip install -r skin-source/tools/ios-skin/requirements.txt
           cd skin-source/tools/ios-skin
-          python -m unittest -v test_skin_proof.py test_convert_batch.py test_visual_extract.py
+          python -m unittest -v test_skin_proof.py test_convert_batch.py test_visual_extract.py test_content_converter.py
 
       - name: Download and inspect the user-supplied mod ZIP
+        id: plan
         env:
           SKIN_ZIP_URL: ${{ inputs.skin_zip_url }}
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "$SKIN_ZIP_URL" ]; then
-            echo "::error::Enter an authorized direct-download skin ZIP URL in the workflow inputs."
+            echo "::error::Enter an authorized direct-download mod ZIP URL in the workflow inputs."
             exit 1
           fi
           mkdir -p skin-input
           curl --fail --silent --show-error --location --retry 2 --max-time 600 \
             --max-filesize 134217728 --proto '=https' --proto-redir '=https' \
             -o skin-input/skin.zip "$SKIN_ZIP_URL"
-          python skin-source/tools/ios-skin/convert_batch.py skin-input/skin.zip \
-            --manifest "$SKIN_MANIFEST" --model-target "$MODEL_TARGET" --plan-only
+          mode=()
+          if [[ "$SKIN_ONLY" == "true" ]]; then mode+=(--skin-only); fi
+          python skin-source/tools/ios-skin/content_converter.py skin-input/skin.zip \
+            "${mode[@]}" --manifest "$SKIN_MANIFEST" --model-target "$MODEL_TARGET" --plan-only --github-output "$GITHUB_OUTPUT"
 
       - name: Install AssetRipper 2.0.0
+        if: steps.plan.outputs.needs_unity == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -113,19 +141,23 @@ jobs:
           "$EXE" --version
 
       - uses: actions/setup-node@v4
+        if: steps.plan.outputs.needs_unity == 'true'
         with:
           node-version: 24
 
       - name: Install unity-cli
+        if: steps.plan.outputs.needs_unity == 'true'
         run: npm install -g @rage-against-the-pixel/unity-cli
 
       - name: Cache Ubuntu 24.04 Unity editor
+        if: steps.plan.outputs.needs_unity == 'true'
         uses: actions/cache@v4
         with:
           path: ~/Unity
           key: unity-editor-linux-24.04-2023.2.22f1-ios-proof-v1
 
       - name: Install Unity iOS build support
+        if: steps.plan.outputs.needs_unity == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -142,18 +174,29 @@ jobs:
           fi
 
       - name: Activate Unity Personal license
+        if: steps.plan.outputs.needs_unity == 'true'
         id: license
         env:
           UNITY_USERNAME: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: unity-cli activate-license --license personal
 
-      - name: Convert selected skin variants to iOS
+      # Full-character output automatically applies the tested Animator controller fix.
+      # Skin-only output keeps the original controller.
+      - name: Convert selected mod variants to iOS
         shell: bash
         run: |
           set -euo pipefail
-          xvfb-run -a python -u skin-source/tools/ios-skin/convert_batch.py skin-input/skin.zip \
-            --manifest "$SKIN_MANIFEST" --model-target "$MODEL_TARGET" --assetripper "$RIPPER_EXE" --unity "$UNITY_EXE" --work "$PWD/skin-work"
+          mode=()
+          if [[ "$SKIN_ONLY" == "true" ]]; then mode+=(--skin-only); fi
+          runner=(python -u)
+          tools=()
+          if [[ "${{ steps.plan.outputs.needs_unity }}" == "true" ]]; then
+            runner=(xvfb-run -a python -u)
+            tools=(--assetripper "$RIPPER_EXE" --unity "$UNITY_EXE")
+          fi
+          "${runner[@]}" skin-source/tools/ios-skin/content_converter.py skin-input/skin.zip \
+            "${mode[@]}" --manifest "$SKIN_MANIFEST" --model-target "$MODEL_TARGET" "${tools[@]}" --work "$PWD/skin-work"
 
       - name: Show Unity error if conversion failed
         if: failure()
@@ -166,11 +209,11 @@ jobs:
             done
           fi
 
-      - name: Upload converted skin ZIPs
+      - name: Upload converted mod ZIPs
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Converted-iOS-skins
+          name: Converted-iOS-mods
           path: skin-work/output/
           if-no-files-found: error
           retention-days: 1

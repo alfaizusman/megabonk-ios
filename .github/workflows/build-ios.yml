@@ -1,10 +1,15 @@
-# Personal build workflow. Copy into a PRIVATE repository.
+# Personal iOS builder template; use a private repository and one complete Windows game ZIP.
 # Supply only your own compatible Steam files through authorized private input links.
 # The IPA is returned as a private GitHub Actions artifact. Never publish game data or builds.
 name: Build Megabonk iOS
 
 
 "on":
+  push:
+    branches: [main]
+    paths:
+      - 'tools/ios-features/**'
+      - '.github/workflows/build-ios.yml'
   workflow_dispatch:
     inputs:
       mac_runner:
@@ -15,13 +20,140 @@ name: Build Megabonk iOS
           - macos-26-intel
         default: macos-latest
         required: true
+      operation:
+        description: Deploy the free leaderboard first, or build the IPA
+        type: choice
+        options:
+          - build-ipa
+          - deploy-leaderboard
+          - test-features
+        default: build-ipa
+        required: true
+      workers_dev_subdomain:
+        description: Existing account workers.dev subdomain label (from Cloudflare dashboard)
+        type: string
+        required: false
+        default: ''
+      leaderboard_api_url:
+        description: Optional dedicated leaderboard HTTPS origin (blank keeps online features disabled)
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
+  source_tests:
+    name: Source-only feature tests (Linux)
+    if: github.event_name == 'push' || inputs.operation == 'test-features'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout current workflow
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/workflows
+      - name: Fetch pinned iOS feature source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q feature-source
+          git -C feature-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C feature-source sparse-checkout init --cone
+          git -C feature-source sparse-checkout set tools/ios-features
+          git -C feature-source fetch --depth 1 --filter=blob:none origin 30a038627055892de63f862127921b4dc9cbab7d
+          git -C feature-source checkout -q --detach FETCH_HEAD
+          test "$(git -C feature-source rev-parse HEAD)" = "30a038627055892de63f862127921b4dc9cbab7d"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test backend, config and client source
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test feature-source/tools/ios-features/backend/test/worker.test.mjs
+          python3 -B feature-source/tools/ios-features/check_source.py
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.428'
+      - name: Test pinned overlays and parse C# and native source (no game data)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check 'tree-sitter==0.27.0' 'tree-sitter-c-sharp==0.25.1' 'tree-sitter-objc==3.0.2'
+          python3 -B feature-source/tools/ios-features/test_pinned_overlays.py .github/workflows/build-ios.yml
+          python3 -B feature-source/tools/ios-features/mod-expansion/test_expansion.py -v
+          echo "Source-only feature tests passed; Unity/Xcode and device tests pending."
+
+      - name: Test pinned Lua bridge and generate original mod examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q lua-source
+          git -C lua-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C lua-source sparse-checkout init --cone
+          git -C lua-source sparse-checkout set native/lua
+          git -C lua-source fetch --depth 1 --filter=blob:none origin 4d66eed8090a63bdc9bdab89f041afe734e63120
+          git -C lua-source checkout -q --detach FETCH_HEAD
+          bash feature-source/tools/ios-features/mod-expansion/build_lua.sh lua-source/native/lua smoke unused
+          python3 feature-source/tools/ios-features/mod-expansion/make_examples.py mod-examples
+      - name: Upload original test mod packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: iOS-Mod-Expansion-Examples
+          path: mod-examples/*.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  deploy_leaderboard:
+    name: Deploy dedicated leaderboard (Linux)
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy-leaderboard'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: megabonk-ios-leaderboard-deployment
+      cancel-in-progress: false
+    steps:
+      - name: Fetch pinned iOS feature source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q feature-source
+          git -C feature-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C feature-source sparse-checkout init --cone
+          git -C feature-source sparse-checkout set tools/ios-features
+          git -C feature-source fetch --depth 1 --filter=blob:none origin 30a038627055892de63f862127921b4dc9cbab7d
+          git -C feature-source checkout -q --detach FETCH_HEAD
+          test "$(git -C feature-source rev-parse HEAD)" = "30a038627055892de63f862127921b4dc9cbab7d"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test API and migration locally
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test feature-source/tools/ios-features/backend/test/worker.test.mjs
+          cd feature-source/tools/ios-features
+          python3 -m unittest -v test_deploy_backend
+      - name: Create or reuse D1 and deploy Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ inputs.workers_dev_subdomain }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 feature-source/tools/ios-features/deploy_backend.py feature-source/tools/ios-features/backend
+
   # Gate expensive Mac work on the same file-only preparation, proven on Linux.
   preflight:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'build-ipa'
     name: Linux full-input and preparation preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -42,6 +174,30 @@ jobs:
             python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r.get("private") is True and r.get("visibility")=="private" else 1)' ||
             { echo "::error::Could not confirm repository is currently private. Stopping."; exit 1; }
 
+      
+      - name: Fetch pinned iOS feature source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q feature-source
+          git -C feature-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C feature-source sparse-checkout init --cone
+          git -C feature-source sparse-checkout set tools/ios-features
+          git -C feature-source fetch --depth 1 --filter=blob:none origin 30a038627055892de63f862127921b4dc9cbab7d
+          git -C feature-source checkout -q --detach FETCH_HEAD
+          test "$(git -C feature-source rev-parse HEAD)" = "30a038627055892de63f862127921b4dc9cbab7d"
+
+      - name: Check feature source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 feature-source/tools/ios-features/check_source.py
+          if [ "$RUNNER_OS" = macOS ]; then
+            bash feature-source/tools/ios-features/check_native.sh
+            sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+            xcrun --sdk iphoneos clang++ -fobjc-arc -fno-objc-exceptions -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" feature-source/tools/ios-features/mod-expansion/IosSkinPicker.mm
+          fi
+
       - name: Fetch isolated runtime skin source
         run: |
           set -euo pipefail
@@ -49,15 +205,14 @@ jobs:
           git init -q "$dst"
           git -C "$dst" remote add origin https://github.com/alfaizusman/megabonk-ios.git
           git -C "$dst" sparse-checkout init --cone
-          git -C "$dst" sparse-checkout set tools/ios-skin/runtime
-          git -C "$dst" fetch --depth 1 --filter=blob:none origin 48b5a4ad64d5bbafe641b81ddb71686a4bd83e23
+          git -C "$dst" sparse-checkout set tools/ios-skin-proof/runtime
+          git -C "$dst" fetch --depth 1 --filter=blob:none origin 474fccbc3dabfa056ff2cf42cb2f278a7a5ea683
           git -C "$dst" checkout -q --detach FETCH_HEAD
-          test "$(git -C "$dst" rev-parse HEAD)" = "48b5a4ad64d5bbafe641b81ddb71686a4bd83e23"
+          test "$(git -C "$dst" rev-parse HEAD)" = "474fccbc3dabfa056ff2cf42cb2f278a7a5ea683"
           if [ "$RUNNER_OS" = macOS ]; then
             sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
-            xcrun --sdk iphoneos clang++ -fobjc-arc -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" "$dst/tools/ios-skin/runtime/IosSkinPicker.mm"
+            xcrun --sdk iphoneos clang++ -fobjc-arc -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" "$dst/tools/ios-skin-proof/runtime/IosSkinPicker.mm"
           fi
-
 
       - name: Check game ZIP secret and disk
         env:
@@ -84,6 +239,17 @@ jobs:
           test -f openbonk-src/tools/assemble-unity-workspace.py
           test -d openbonk-src/unity/OpenBonk/Assets/Scripts
           echo "OpenBonk tools and overlay found."
+
+      - name: Verify and build bounded Lua bridge before game preparation
+        shell: bash
+        run: |
+          set -euo pipefail
+          src=feature-source/tools/ios-features/mod-expansion
+          if [ "$RUNNER_OS" = macOS ]; then
+            bash "$src/build_lua.sh" openbonk-src/native/lua ios "$RUNNER_TEMP/ios-mod-lua/libmegabonk_lua.a"
+          else
+            bash "$src/build_lua.sh" openbonk-src/native/lua smoke unused
+          fi
 
       - name: Download and extract full game ZIP
         env:
@@ -254,6 +420,9 @@ jobs:
           chmod +x "$EXE"
           echo "RIPPER_EXE=$PWD/$EXE" >> "$GITHUB_ENV"
           "$EXE" --version
+
+
+
 
       - name: Export complete Windows input
         run: |
@@ -1426,6 +1595,7 @@ jobs:
                   var runtime=project.GetUnityFrameworkTargetGuid();
                   project.AddFrameworkToProject(runtime,"GameController.framework",false);
                   project.AddFrameworkToProject(runtime,"UIKit.framework",false);
+                  project.AddFrameworkToProject(runtime,"QuartzCore.framework",false);
                   project.WriteToFile(file);
               }
           }
@@ -1620,17 +1790,38 @@ jobs:
           POLISH_SOURCE_EOF
           python3 "$RUNNER_TEMP/megabonk-polish/apply_polish.py" work/workspace/Assets "$RUNNER_TEMP/megabonk-polish"
 
-
       - name: Apply and validate runtime skin loader and Files picker
         run: |
           set -euo pipefail
-          src="$RUNNER_TEMP/megabonk-skin-runtime/tools/ios-skin/runtime"
+          src="$RUNNER_TEMP/megabonk-skin-runtime/tools/ios-skin-proof/runtime"
           renderer="$(find work/workspace/Assets/Scripts -type f -name PlayerRenderer.cs)"
           test -f "$renderer"
           python3 "$src/test_runtime_patch.py" "$renderer" -v
           python3 "$src/apply_runtime_patch.py" "$(dirname "$renderer")" --assets "$PWD/work/workspace/Assets"
           echo "IOS_RUNTIME_SKIN_SOURCE_OK"
 
+      - name: Apply isolated iOS feature update
+        shell: bash
+        env:
+          LEADERBOARD_API_URL: ${{ inputs.leaderboard_api_url || vars.LEADERBOARD_API_URL }}
+        run: |
+          set -euo pipefail
+          python3 feature-source/tools/ios-features/apply_features.py "$PWD/work/workspace/Assets"
+          echo "IOS_FEATURE_SOURCE_OK"
+
+      - name: Apply experimental mod expansion and native launcher
+        shell: bash
+        env:
+          LAUNCHER_ART_ZIP_URL: ${{ secrets.LAUNCHER_ART_ZIP_URL }}
+        run: |
+          set -euo pipefail
+          python3 feature-source/tools/ios-features/mod-expansion/apply_mods.py "$PWD/work/workspace/Assets" --launcher-artwork
+          mkdir -p work/workspace/Assets/StreamingAssets/ThirdPartyNotices
+          cp openbonk-src/unity/OpenBonk/Assets/StreamingAssets/ThirdPartyNotices/Lua.txt work/workspace/Assets/StreamingAssets/ThirdPartyNotices/Lua.txt
+          if [ "$RUNNER_OS" = macOS ]; then
+            cp "$RUNNER_TEMP/ios-mod-lua/libmegabonk_lua.a" work/workspace/Assets/Plugins/iOS/
+            test -s work/workspace/Assets/Plugins/iOS/libmegabonk_lua.a
+          fi
 
       - name: Setup .NET for desktop integration cleanup
         uses: actions/setup-dotnet@v4
@@ -1646,7 +1837,6 @@ jobs:
           <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><DefineConstants>UNITY_IOS</DefineConstants></PropertyGroup></Project>
           CSPROJ
           dotnet run --project "$RUNNER_TEMP/polish-check/check.csproj"
-
 
       - name: Disable unsupported desktop integrations (preserve game API)
         run: |
@@ -1876,6 +2066,7 @@ jobs:
             python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r.get("private") is True and r.get("visibility")=="private" else 1)' ||
             { echo "::error::Could not confirm repository is currently private. Stopping."; exit 1; }
 
+
       - name: Resolve runner architecture
         env:
           SELECTED_RUNNER: ${{ inputs.mac_runner }}
@@ -1889,6 +2080,29 @@ jobs:
           echo "HOST_ARCH=$host" >> "$GITHUB_ENV"
           echo "Host architecture: $host; iOS target: arm64"
 
+      - name: Fetch pinned iOS feature source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q feature-source
+          git -C feature-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C feature-source sparse-checkout init --cone
+          git -C feature-source sparse-checkout set tools/ios-features
+          git -C feature-source fetch --depth 1 --filter=blob:none origin 30a038627055892de63f862127921b4dc9cbab7d
+          git -C feature-source checkout -q --detach FETCH_HEAD
+          test "$(git -C feature-source rev-parse HEAD)" = "30a038627055892de63f862127921b4dc9cbab7d"
+
+      - name: Check feature source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 feature-source/tools/ios-features/check_source.py
+          if [ "$RUNNER_OS" = macOS ]; then
+            bash feature-source/tools/ios-features/check_native.sh
+            sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+            xcrun --sdk iphoneos clang++ -fobjc-arc -fno-objc-exceptions -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" feature-source/tools/ios-features/mod-expansion/IosSkinPicker.mm
+          fi
+
       - name: Fetch isolated runtime skin source
         run: |
           set -euo pipefail
@@ -1896,15 +2110,14 @@ jobs:
           git init -q "$dst"
           git -C "$dst" remote add origin https://github.com/alfaizusman/megabonk-ios.git
           git -C "$dst" sparse-checkout init --cone
-          git -C "$dst" sparse-checkout set tools/ios-skin/runtime
-          git -C "$dst" fetch --depth 1 --filter=blob:none origin 48b5a4ad64d5bbafe641b81ddb71686a4bd83e23
+          git -C "$dst" sparse-checkout set tools/ios-skin-proof/runtime
+          git -C "$dst" fetch --depth 1 --filter=blob:none origin 474fccbc3dabfa056ff2cf42cb2f278a7a5ea683
           git -C "$dst" checkout -q --detach FETCH_HEAD
-          test "$(git -C "$dst" rev-parse HEAD)" = "48b5a4ad64d5bbafe641b81ddb71686a4bd83e23"
+          test "$(git -C "$dst" rev-parse HEAD)" = "474fccbc3dabfa056ff2cf42cb2f278a7a5ea683"
           if [ "$RUNNER_OS" = macOS ]; then
             sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
-            xcrun --sdk iphoneos clang++ -fobjc-arc -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" "$dst/tools/ios-skin/runtime/IosSkinPicker.mm"
+            xcrun --sdk iphoneos clang++ -fobjc-arc -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" "$dst/tools/ios-skin-proof/runtime/IosSkinPicker.mm"
           fi
-
 
       - name: Check native controller and haptic bridge with iPhone SDK
         run: |
@@ -1954,7 +2167,6 @@ jobs:
           sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
           xcrun --sdk iphoneos clang++ -fobjc-arc -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" "$RUNNER_TEMP/IosNativeInput-check.mm"
 
-
       - name: Check secrets and disk
         env:
           GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
@@ -1989,6 +2201,17 @@ jobs:
           test -f openbonk-src/tools/assemble-unity-workspace.py
           test -d openbonk-src/unity/OpenBonk/Assets/Scripts
           echo "OpenBonk tools and overlay found."
+
+      - name: Verify and build bounded Lua bridge before game preparation
+        shell: bash
+        run: |
+          set -euo pipefail
+          src=feature-source/tools/ios-features/mod-expansion
+          if [ "$RUNNER_OS" = macOS ]; then
+            bash "$src/build_lua.sh" openbonk-src/native/lua ios "$RUNNER_TEMP/ios-mod-lua/libmegabonk_lua.a"
+          else
+            bash "$src/build_lua.sh" openbonk-src/native/lua smoke unused
+          fi
 
       - name: Download and extract full game ZIP
         env:
@@ -2167,6 +2390,9 @@ jobs:
           chmod +x "$EXE"
           echo "RIPPER_EXE=$PWD/$EXE" >> "$GITHUB_ENV"
           "$EXE" --version
+
+
+
 
       - name: Extract original game icon (optional)
         continue-on-error: true
@@ -3421,6 +3647,7 @@ jobs:
                   var runtime=project.GetUnityFrameworkTargetGuid();
                   project.AddFrameworkToProject(runtime,"GameController.framework",false);
                   project.AddFrameworkToProject(runtime,"UIKit.framework",false);
+                  project.AddFrameworkToProject(runtime,"QuartzCore.framework",false);
                   project.WriteToFile(file);
               }
           }
@@ -3615,17 +3842,38 @@ jobs:
           POLISH_SOURCE_EOF
           python3 "$RUNNER_TEMP/megabonk-polish/apply_polish.py" work/workspace/Assets "$RUNNER_TEMP/megabonk-polish"
 
-
       - name: Apply and validate runtime skin loader and Files picker
         run: |
           set -euo pipefail
-          src="$RUNNER_TEMP/megabonk-skin-runtime/tools/ios-skin/runtime"
+          src="$RUNNER_TEMP/megabonk-skin-runtime/tools/ios-skin-proof/runtime"
           renderer="$(find work/workspace/Assets/Scripts -type f -name PlayerRenderer.cs)"
           test -f "$renderer"
           python3 "$src/test_runtime_patch.py" "$renderer" -v
           python3 "$src/apply_runtime_patch.py" "$(dirname "$renderer")" --assets "$PWD/work/workspace/Assets"
           echo "IOS_RUNTIME_SKIN_SOURCE_OK"
 
+      - name: Apply isolated iOS feature update
+        shell: bash
+        env:
+          LEADERBOARD_API_URL: ${{ inputs.leaderboard_api_url || vars.LEADERBOARD_API_URL }}
+        run: |
+          set -euo pipefail
+          python3 feature-source/tools/ios-features/apply_features.py "$PWD/work/workspace/Assets"
+          echo "IOS_FEATURE_SOURCE_OK"
+
+      - name: Apply experimental mod expansion and native launcher
+        shell: bash
+        env:
+          LAUNCHER_ART_ZIP_URL: ${{ secrets.LAUNCHER_ART_ZIP_URL }}
+        run: |
+          set -euo pipefail
+          python3 feature-source/tools/ios-features/mod-expansion/apply_mods.py "$PWD/work/workspace/Assets" --launcher-artwork
+          mkdir -p work/workspace/Assets/StreamingAssets/ThirdPartyNotices
+          cp openbonk-src/unity/OpenBonk/Assets/StreamingAssets/ThirdPartyNotices/Lua.txt work/workspace/Assets/StreamingAssets/ThirdPartyNotices/Lua.txt
+          if [ "$RUNNER_OS" = macOS ]; then
+            cp "$RUNNER_TEMP/ios-mod-lua/libmegabonk_lua.a" work/workspace/Assets/Plugins/iOS/
+            test -s work/workspace/Assets/Plugins/iOS/libmegabonk_lua.a
+          fi
 
       - name: Setup .NET for desktop integration cleanup
         uses: actions/setup-dotnet@v4
@@ -3843,7 +4091,8 @@ jobs:
         run: npm install -g @rage-against-the-pixel/unity-cli
 
       - name: Cache Unity editor
-        uses: actions/cache@v4
+        id: unity-editor-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/Unity
@@ -3873,6 +4122,16 @@ jobs:
               --allow-security-alert
           fi
 
+      - name: Save Unity editor cache after installation
+        if: steps.unity-editor-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/Unity
+            /Applications/Unity
+          key: unity-editor-mac-${{ runner.arch }}-2023.2.22f1-ios-v2
+
       - name: Write iOS build editor script and boot log
         run: |
           mkdir -p work/workspace/Assets/Editor
@@ -3889,6 +4148,9 @@ jobs:
             private static void Init() {
               try {
                 logPath = Path.Combine(Application.persistentDataPath, "boot.log");
+                try {
+                  if (File.Exists(logPath)) File.Copy(logPath, Path.Combine(Application.persistentDataPath, "previous-boot.log"), true);
+                } catch { /* previous log rotation is best-effort */ }
                 File.WriteAllText(logPath,
                   "[IosBootLog] " + DateTime.UtcNow.ToString("o") + "\n" +
                   "[IosBootLog] device=" + SystemInfo.deviceModel +
@@ -4087,6 +4349,18 @@ jobs:
                 PlayerSettings.iOS.targetOSVersionString = "15.0";
                 PlayerSettings.iOS.appleEnableAutomaticSigning = false;
                 PlayerSettings.iOS.appleDeveloperTeamID = string.Empty;
+                const string luaPluginPath = "Assets/Plugins/iOS/libmegabonk_lua.a";
+                var luaPlugin = AssetImporter.GetAtPath(luaPluginPath) as PluginImporter;
+                if (luaPlugin == null) throw new Exception("Missing iOS native Lua plugin");
+                luaPlugin.SetCompatibleWithAnyPlatform(false);
+                luaPlugin.SetCompatibleWithEditor(false);
+                luaPlugin.SetCompatibleWithPlatform(BuildTarget.iOS, true);
+                luaPlugin.SaveAndReimport();
+                luaPlugin = AssetImporter.GetAtPath(luaPluginPath) as PluginImporter;
+                if (luaPlugin == null || !luaPlugin.GetCompatibleWithPlatform(BuildTarget.iOS)) throw new Exception("Lua plugin not enabled for iOS");
+                Debug.Log("IOS_LUA_PLUGIN_IMPORTER_OK");
+                IosSafeAreaEditorCheck.Run();
+                IosProgressBackup.VerifyEditorCheck();
                 IosPolishVisuals.Apply();
                 EnsureActiveLocalizationSettings();
                 try { BuildIosAddressables(); }
@@ -4366,6 +4640,10 @@ jobs:
             ln -s "$ios_dir" build/iOS
           fi
           test -d build/iOS/Unity-iPhone.xcodeproj
+          grep -F "libmegabonk_lua.a" build/iOS/Unity-iPhone.xcodeproj/project.pbxproj >/dev/null
+          lua_lib="$(find -L build/iOS/Libraries -type f -name libmegabonk_lua.a -print -quit)"
+          test -s "$lua_lib"
+          echo "IOS_LUA_XCODE_PROJECT_OK"
           ls build/iOS
           df -h . | tail -n 1
 
@@ -4591,6 +4869,7 @@ jobs:
                   assert magic==0xfeedfacf and cpu==0x100000c, "not a thin ARM64 Mach-O: "+name
               print("IPA_VALIDATED: archive integrity, expected data, ARM64 executables")
           PY
+
 
       - name: Require a private repository
         env:
