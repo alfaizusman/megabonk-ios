@@ -7,7 +7,19 @@ MAX_VARIANTS=8
 MAX_MODEL_BYTES=64*1024*1024
 COMPONENTS={"Transform","Animator","SkinnedMeshRenderer","MeshRenderer","MeshFilter"}
 VISUAL=COMPONENTS|{"GameObject","Mesh","Material","Shader","Texture2D","Texture2DArray","Cubemap","Sprite","AnimationClip","AnimatorController","AnimatorOverrideController","Avatar"}
-BLOCKED={"AudioClip","VideoClip","AudioSource","MonoBehaviour","MonoScript","ParticleSystem","ParticleSystemRenderer","TrailRenderer"}
+BLOCKED={"AudioClip","VideoClip","AudioSource","MonoBehaviour","MonoScript","ParticleSystem","ParticleSystemRenderer","TrailRenderer","CapsuleCollider","BoxCollider","SphereCollider","MeshCollider"}
+REMOVABLE_COLLIDERS={"CapsuleCollider","BoxCollider","SphereCollider","MeshCollider","CharacterController"}
+
+def removable_physics(obj):
+    # Visual replacements use the existing player movement/collision, not
+    # the source mod's hitboxes or custom secondary-motion runtime.
+    if obj.type.name in REMOVABLE_COLLIDERS:return True
+    if obj.type.name=="MonoBehaviour":
+        try:
+            script=obj.read().m_Script.deref().read()
+            return (script.m_ClassName,script.m_Namespace,script.m_AssemblyName)==("JiggleRigBuilder","JigglePhysics","Assembly-CSharp")
+        except Exception:return False
+    return False
 
 def pointers(v):
     if isinstance(v,dict):
@@ -18,41 +30,70 @@ def pointers(v):
     elif isinstance(v,(tuple,list)):
         for x in v:yield from pointers(x)
 
-def model_info(env, prefab):
+def model_info(env, prefab, strip=None):
     objects={x.path_id:x for x in env.objects};b=next(x for x in objects.values() if x.type.name=="AssetBundle")
     bt=b.read_typetree();entries={k.casefold():v for k,v in bt["m_Container"]}
     p=entries[prefab.casefold()]["asset"]
     if p["m_FileID"] or objects[p["m_PathID"]].type.name!="GameObject":raise ValueError("Unsupported model prefab pointer")
-    seen=set();renderers=[];animators=[];transforms=0
+    seen=set();renderers=[];material_renderers=[];animators=[];transforms=0
     def visit(pid):
         nonlocal transforms
         if pid in seen:return
         seen.add(pid)
         o=objects[pid]
         if o.type.name!="GameObject":raise ValueError("Malformed rig hierarchy")
-        g=o.read()
+        g=o.read(); remove=set()
         for pair in g.m_Component:
             o=pair.component.deref()
+            if o is not None and strip is not None and removable_physics(o):
+                remove.add(o.path_id);continue
             if o is None or o.type.name not in COMPONENTS:raise ValueError("Visual prefab contains unsupported component: "+str(o.type.name if o else "missing"))
             k=o.type.name;t=o.read()
             if k=="Transform":
                 transforms+=1
                 for child in t.m_Children:visit(child.deref().read().m_GameObject.path_id)
+            elif k=="MeshRenderer":
+                material_renderers.append(o.path_id)
             elif k=="SkinnedMeshRenderer":
+                material_renderers.append(o.path_id)
                 mesh=t.m_Mesh.deref().read()
                 if not t.m_Bones or any(x.deref() is None for x in t.m_Bones):raise ValueError("Missing model rig bones")
                 renderers.append((o.path_id,[mesh.m_VertexData.m_VertexCount,len(mesh.m_BindPose or []),len(mesh.m_SubMeshes or [])],len(t.m_Bones)))
             elif k=="Animator":
                 if t.m_Controller.deref() is None:raise ValueError("Missing animator controller")
                 animators.append(o.path_id)
+        if remove:
+            owner=objects[pid];tree=owner.read_typetree()
+            tree["m_Component"]=[item for item in tree["m_Component"]
+                 if item["component"]["m_PathID"] not in remove or item["component"]["m_FileID"]!=0]
+            strip[pid]=tree
+            owner.save_typetree(tree)
     visit(p["m_PathID"])
     # Runtime requires an Animator on the root; reject instead of producing unusable ZIPs.
     root_component_types=[x.component.deref().type.name for x in objects[p["m_PathID"]].read().m_Component]
     if not renderers or "Animator" not in root_component_types:raise ValueError("Missing root animator or rig")
-    return {"renderers":renderers,"animators":animators,"transforms":transforms}
+    return {"renderers":renderers,"material_renderers":material_renderers,"animators":animators,"transforms":transforms}
 
 def safe_json(j):
     return json.dumps(j,ensure_ascii=True,indent=2)+"\n"
+
+def map_material_slots(current,target_ids,variant_ids):
+    """Choose a uniquely best authored slot map. Duplicate slots must agree."""
+    candidates=[]
+    for ids in variant_ids:
+        if len(ids)!=len(target_ids):continue
+        mapping={}
+        conflict=False
+        for original,replacement in zip(ids,target_ids):
+            if original in current:
+                if original in mapping and mapping[original]!=replacement:conflict=True;break
+                mapping[original]=replacement
+        if mapping and not conflict:candidates.append((len(mapping),tuple(sorted(mapping.items()))))
+    if not candidates:raise ValueError("Cannot safely map the selected variant material slots")
+    score=max(n for n,_ in candidates)
+    best={mapping for n,mapping in candidates if n==score}
+    if len(best)!=1:raise ValueError("Ambiguous selected variant material slots")
+    return dict(next(iter(best)))
 
 def visual_bundle(raw,skin,variants=None):
     import UnityPy
@@ -66,39 +107,53 @@ def visual_bundle(raw,skin,variants=None):
     b=bundles[0];platform=int(b.assets_file.target_platform)
     if platform not in (5,19,9):raise ValueError("Unsupported bundle platform")
     if any(o.assets_file is not b.assets_file for o in objects.values()):raise ValueError("Model references multiple serialized files")
-    bt=b.read_typetree();container={k.casefold():v for k,v in bt["m_Container"]}
-    if len(container)!=len(bt["m_Container"]):raise ValueError("Duplicate bundle asset address")
+    bt=b.read_typetree()
+    grouped=collections.defaultdict(list)
+    for k,v in bt["m_Container"]:grouped[k.casefold()].append(v)
+    # Unrelated duplicate weapon/passive/icon addresses do not matter; any
+    # ambiguous required model/material/icon root still fails closed.
+    container={k:v[0] for k,v in grouped.items() if len(v)==1}
     roots=asset_refs(skin);selected=[]
     for name,typ in roots:
         v=container.get(name.casefold())
-        if v is None:raise ValueError("Model reference missing: "+name)
+        if v is None:
+            if len(grouped.get(name.casefold(),[]))>1:raise ValueError("Ambiguous required visual reference: "+name)
+            raise ValueError("Model reference missing: "+name)
         ptr=v["asset"]
         if ptr["m_FileID"] or objects.get(ptr["m_PathID"]) is None or objects[ptr["m_PathID"]].type.name!=typ:raise ValueError("Unexpected model reference type")
         selected.append((name.casefold(),dict(v)))
-    before=model_info(env,skin["prefabPath"])
+    overrides={}
+    before=model_info(env,skin["prefabPath"],strip=overrides)
     # For full character variants, update declared material slots when the root
     # prefab uses a different variant. Infer only an unambiguous ordered mapping.
     current=set()
     rtrees={}
-    for pid,_,_ in before["renderers"]:
+    for pid in before["material_renderers"]:
         t=objects[pid].read_typetree();rtrees[pid]=t
         current.update(p["m_PathID"] for p in t["m_Materials"] if p["m_FileID"]==0)
     target_ids=[container[p.casefold()]["asset"]["m_PathID"] for p in skin["materialPaths"]]
+    expected_active=set(target_ids)
     if not set(target_ids).issubset(current):
-        mappings=set()
+        variant_ids=[]
         for v in variants or []:
             paths=v.get("materialPaths") or []
             if len(paths)!=len(target_ids) or any(not isinstance(p,str) or p.casefold() not in container for p in paths):continue
-            ids=[container[p.casefold()]["asset"]["m_PathID"] for p in paths]
-            if set(ids).issubset(current) and len(set(ids))==len(ids):mappings.add(tuple(zip(ids,target_ids)))
-        if len(mappings)!=1:raise ValueError("Cannot safely map the selected variant material slots")
-        mapping=dict(next(iter(mappings)))
+            variant_ids.append([container[p.casefold()]["asset"]["m_PathID"] for p in paths])
+        mapping=map_material_slots(current,target_ids,variant_ids)
+        expected_active=set(mapping.values())
+        # Preserve any additional authored material without an unambiguous
+        # variant slot; do not guess replacements by name or change mesh data.
         for pid,t in rtrees.items():
             changed=False
             for ptr in t["m_Materials"]:
                 if ptr["m_FileID"]==0 and ptr["m_PathID"] in mapping:
-                    ptr["m_PathID"]=mapping[ptr["m_PathID"]];changed=True
-            if changed:objects[pid].save_typetree(t)
+                    replacement=mapping[ptr["m_PathID"]]
+                    if replacement!=ptr["m_PathID"]:
+                        ptr["m_PathID"]=replacement;changed=True
+            if changed:
+                overrides[pid]=t
+                objects[pid].save_typetree(t)
+        print("VISUAL_VARIANT_MATERIAL_SLOTS:",len(mapping),"mapped;",len(current-set(mapping)),"additional authored materials retained;",len(set(target_ids)-expected_active),"declared but unused materials retained",flush=True)
     def closure(seed):
         seen=set();stack=list(seed)
         while stack:
@@ -108,7 +163,7 @@ def visual_bundle(raw,skin,variants=None):
             o=objects[pid]
             if o.type.name not in VISUAL:raise ValueError("Model depends on unsupported object: "+o.type.name)
             seen.add(pid)
-            for f,p in pointers(o.read_typetree()):
+            for f,p in pointers(overrides[pid] if pid in overrides else o.read_typetree()):
                 if not p:continue
                 if not f:stack.append(p)
                 else:
@@ -159,9 +214,9 @@ def visual_bundle(raw,skin,variants=None):
     reread=UnityPy.load(out);after=model_info(reread,skin["prefabPath"])
     if before!=after:raise ValueError("Model hierarchy/rig changed during extraction")
     final_objects={x.path_id:x for x in reread.objects}
-    final_mats={ptr["m_PathID"] for pid,_,_ in after["renderers"]
+    final_mats={ptr["m_PathID"] for pid in after["material_renderers"]
                 for ptr in final_objects[pid].read_typetree()["m_Materials"] if ptr["m_FileID"]==0}
-    if not set(target_ids).issubset(final_mats):raise ValueError("Selected variant material was not applied")
+    if not expected_active.issubset(final_mats):raise ValueError("Selected variant material was not applied")
     detail=bundle_summary(out,skin)
     if not detail["all_references_resolved"] or detail["target_platform"]!=platform or BLOCKED.intersection(detail["objects"]):raise ValueError("Isolated model verification failed")
     ob={x.path_id:x for x in reread.objects}

@@ -11,7 +11,7 @@ not need to be recompiled for each skin.
   their paired UnityFS bundles (extensionless bundle files).
 - Existing character skins; retain the original target character.
 - Full custom-character manifests can be scanned for independent rigged visual models and declared skin variants. The converter extracts only visual assets and retargets these models to the selected vanilla character.
-- Compatible manifests can appear in any folder of the ZIP. Unrelated binaries and unsupported manifests are skipped. Models requiring gameplay scripts, external packages, unsupported components or unresolved references cannot be converted. Full custom characters, weapons, passives, Lua, Windows DLLs and embedded audio/video are not imported into the game.
+- Compatible manifests can appear in any folder of the ZIP. Unrelated binaries and unsupported manifests are skipped. Unrelated duplicate asset addresses are ignored; ambiguous visual references are rejected. The isolated skin removes authored colliders and the known optional JigglePhysics rig builder so it uses the existing game's collision and animation behavior. Arbitrary script-dependent rigs, external packages, unsupported components or unresolved references cannot be converted. Variant material remapping uses only unambiguous declared slots; unused materials and unrelated authored appearance are preserved. Full custom characters, weapons, passives, Lua, Windows DLLs and embedded audio/video are not imported into the game.
 
 Only use your own authorized mod files. Keep them and converted outputs
 in your personal repository; do not redistribute third-party mods without
@@ -71,7 +71,7 @@ Multiple independent skin packs have been converted with the Linux workflow,
 and two packs have been imported and played successfully on iPhone, including
 the character selection preview and active Forest gameplay. A standalone
 model extracted from a full custom-character mod has also passed the regular
-converter after being repackaged as a visual-only `soloSkin`. Automatic model-only extraction has now passed local inspection and game-independent project preparation on two full-character packs; the generic path still needs an end-to-end iOS runner and device test. It does not implement custom character mechanics. Broader pack compatibility, custom physics, hats and animation fidelity remain experimental.
+converter after being repackaged as a visual-only `soloSkin`. Automatic model-only extraction has now passed local inspection and game-independent project preparation on five full-character packs; the generic path still needs an end-to-end iOS runner and device test. It does not implement custom character mechanics. Broader pack compatibility, custom physics, hats and animation fidelity remain experimental.
 A fresh end-to-end run of the combined single-ZIP public IPA builder remains
 pending.
 
