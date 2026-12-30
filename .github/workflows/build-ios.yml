@@ -64,9 +64,9 @@ jobs:
           git -C feature-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
           git -C feature-source sparse-checkout init --cone
           git -C feature-source sparse-checkout set tools/ios-features
-          git -C feature-source fetch --depth 1 --filter=blob:none origin 30a038627055892de63f862127921b4dc9cbab7d
+          git -C feature-source fetch --depth 1 --filter=blob:none origin 3c4297cdec98549af8291bf0c918f0bdae28cccf
           git -C feature-source checkout -q --detach FETCH_HEAD
-          test "$(git -C feature-source rev-parse HEAD)" = "30a038627055892de63f862127921b4dc9cbab7d"
+          test "$(git -C feature-source rev-parse HEAD)" = "3c4297cdec98549af8291bf0c918f0bdae28cccf"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -128,9 +128,9 @@ jobs:
           git -C feature-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
           git -C feature-source sparse-checkout init --cone
           git -C feature-source sparse-checkout set tools/ios-features
-          git -C feature-source fetch --depth 1 --filter=blob:none origin 30a038627055892de63f862127921b4dc9cbab7d
+          git -C feature-source fetch --depth 1 --filter=blob:none origin 3c4297cdec98549af8291bf0c918f0bdae28cccf
           git -C feature-source checkout -q --detach FETCH_HEAD
-          test "$(git -C feature-source rev-parse HEAD)" = "30a038627055892de63f862127921b4dc9cbab7d"
+          test "$(git -C feature-source rev-parse HEAD)" = "3c4297cdec98549af8291bf0c918f0bdae28cccf"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -183,9 +183,9 @@ jobs:
           git -C feature-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
           git -C feature-source sparse-checkout init --cone
           git -C feature-source sparse-checkout set tools/ios-features
-          git -C feature-source fetch --depth 1 --filter=blob:none origin 30a038627055892de63f862127921b4dc9cbab7d
+          git -C feature-source fetch --depth 1 --filter=blob:none origin 3c4297cdec98549af8291bf0c918f0bdae28cccf
           git -C feature-source checkout -q --detach FETCH_HEAD
-          test "$(git -C feature-source rev-parse HEAD)" = "30a038627055892de63f862127921b4dc9cbab7d"
+          test "$(git -C feature-source rev-parse HEAD)" = "3c4297cdec98549af8291bf0c918f0bdae28cccf"
 
       - name: Check feature source
         shell: bash
@@ -2088,9 +2088,9 @@ jobs:
           git -C feature-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
           git -C feature-source sparse-checkout init --cone
           git -C feature-source sparse-checkout set tools/ios-features
-          git -C feature-source fetch --depth 1 --filter=blob:none origin 30a038627055892de63f862127921b4dc9cbab7d
+          git -C feature-source fetch --depth 1 --filter=blob:none origin 3c4297cdec98549af8291bf0c918f0bdae28cccf
           git -C feature-source checkout -q --detach FETCH_HEAD
-          test "$(git -C feature-source rev-parse HEAD)" = "30a038627055892de63f862127921b4dc9cbab7d"
+          test "$(git -C feature-source rev-parse HEAD)" = "3c4297cdec98549af8291bf0c918f0bdae28cccf"
 
       - name: Check feature source
         shell: bash
