@@ -1,11 +1,29 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
+#include <climits>
+#include <cmath>
 
 static int skinSelectionGeneration = 0;
 static const NSUInteger MaxSaveFile = 8U * 1024U * 1024U;
 static const NSUInteger MaxBackup = 24U * 1024U * 1024U;
 static NSString *const BackupFormat = @"megabonk-ios-progress-v1";
+static NSString *const LauncherMotionKey = @"megabonk.launcher.reduceMotion";
+static NSString *const LauncherHapticsKey = @"megabonk.launcher.haptics";
+static BOOL LauncherMotionReduced(void) {
+    return UIAccessibilityIsReduceMotionEnabled() || [NSUserDefaults.standardUserDefaults boolForKey:LauncherMotionKey];
+}
+static BOOL LauncherHapticsEnabled(void) {
+    id value=[NSUserDefaults.standardUserDefaults objectForKey:LauncherHapticsKey];
+    return value==nil || [value boolValue];
+}
+static NSString *CleanLabel(id value, NSUInteger max) {
+    if (![value isKindOfClass:NSString.class]) return @"";
+    NSString *input=[(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (input.length>max) return @"";
+    NSArray *parts=[input componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet];
+    return [parts componentsJoinedByString:@" "];
+}
 static UIColor *Ink(void) { return [UIColor colorWithRed:.07 green:.065 blue:.06 alpha:1]; }
 static UIColor *Panel(void) { return [UIColor colorWithRed:.16 green:.14 blue:.12 alpha:.94]; }
 static UIColor *Accent(void) { return [UIColor colorWithRed:.94 green:.65 blue:.32 alpha:1]; }
@@ -16,15 +34,42 @@ static BOOL SafeLeaf(NSString *name) {
         [name.pathExtension.lowercaseString isEqualToString:@"zip"] &&
         [name rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\:\r\n"]].location == NSNotFound;
 }
-static UIImage *Artwork(NSString *theme) {
-    // Xcode includes Unity StreamingAssets inside Data/Raw. Artwork is optional.
-    NSString *path = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:
+static UIImage *ResizeArtwork(UIImage *image, CGFloat limit) {
+    if(!image || image.size.width<=0 || image.size.height<=0) return nil;
+    CGFloat scale=MIN(1.0,limit/MAX(image.size.width,image.size.height));
+    CGSize size=CGSizeMake(MAX(1,floor(image.size.width*scale)),MAX(1,floor(image.size.height*scale)));
+    UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat];
+    format.scale=1; format.opaque=YES;
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    return [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+        [image drawInRect:(CGRect){CGPointZero,size}];
+    }];
+}
+static NSCache<NSString *,UIImage *> *ArtworkCache(void) {
+    static NSCache<NSString *,UIImage *> *cache; static dispatch_once_t once;
+    dispatch_once(&once,^{cache=[[NSCache alloc] init]; cache.countLimit=5; cache.totalCostLimit=32*1024*1024;});
+    return cache;
+}
+static NSString *ArtworkPath(NSString *theme) {
+    return [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:
         [NSString stringWithFormat:@"Data/Raw/MegabonkLauncher/%@.jpg",theme]];
-    return [UIImage imageWithContentsOfFile:path];
+}
+static UIImage *Artwork(NSString *theme) {
+    NSCache<NSString *,UIImage *> *cache=ArtworkCache();
+    UIImage *hit=[cache objectForKey:theme]; if(hit) return hit;
+    NSString *path=ArtworkPath(theme);
+    UIImage *loaded=[UIImage imageWithContentsOfFile:path];
+    UIImage *image=ResizeArtwork(loaded,2048);
+    if(image) [cache setObject:image forKey:theme cost:(NSUInteger)(image.size.width*image.size.height*4)];
+    return image;
 }
 static UIImage *Glyph(NSString *kind, UIColor *color) {
+    static NSCache<NSString *,UIImage *> *cache; static dispatch_once_t once;
+    dispatch_once(&once,^{cache=[[NSCache alloc] init]; cache.countLimit=32;});
+    NSString *key=[NSString stringWithFormat:@"%@/%@",kind,color.description];
+    UIImage *hit=[cache objectForKey:key]; if(hit) return hit;
     UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(26,26)];
-    return [r imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+    UIImage *image=[r imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
         [color setStroke]; [color setFill];
         UIBezierPath *p = [UIBezierPath bezierPath]; p.lineWidth=1.6; p.lineCapStyle=kCGLineCapRound; p.lineJoinStyle=kCGLineJoinRound;
         if ([kind isEqualToString:@"sword"]) {
@@ -45,48 +90,59 @@ static UIImage *Glyph(NSString *kind, UIColor *color) {
             [[symbol imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal] drawInRect:CGRectMake(2,2,22,22)];
         }
     }];
+    if(image) [cache setObject:image forKey:key];
+    return image;
 }
 @interface MegabonkLauncherBackdrop : UIView
 @property(nonatomic,copy) NSString *theme;
 @property(nonatomic,strong) UIImageView *art;
+@property(nonatomic,strong) UIImageView *artFill;
+@property(nonatomic,strong) CAGradientLayer *artMask;
 @property(nonatomic,strong) CAGradientLayer *shade;
-@property(nonatomic,strong) NSArray<UIImageView *> *corners;
-@property(nonatomic,strong) CALayer *frameLayer;
 - (void)setArtTheme:(NSString *)theme animated:(BOOL)animated;
 @end
 @implementation MegabonkLauncherBackdrop
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self=[super initWithFrame:frame])) {
         self.backgroundColor=Ink(); self.clipsToBounds=YES;
+        self.artFill=[[UIImageView alloc] initWithFrame:self.bounds]; self.artFill.contentMode=UIViewContentModeScaleAspectFill;
+        self.artFill.clipsToBounds=YES; self.artFill.alpha=.65; [self addSubview:self.artFill];
+        self.artMask=[CAGradientLayer layer];
         self.art=[[UIImageView alloc] initWithFrame:self.bounds]; self.art.contentMode=UIViewContentModeScaleAspectFill; self.art.clipsToBounds=YES;
         [self addSubview:self.art]; self.shade=[CAGradientLayer layer]; [self.layer addSublayer:self.shade];
-        self.frameLayer=[CALayer layer]; self.frameLayer.borderWidth=1.4; self.frameLayer.cornerRadius=12; [self.layer addSublayer:self.frameLayer];
-        NSMutableArray *a=[NSMutableArray array]; for (NSInteger i=0;i<4;i++) { UIImageView *v=[[UIImageView alloc] init]; v.contentMode=UIViewContentModeScaleAspectFit; [self addSubview:v]; [a addObject:v]; }
-        self.corners=a; [self setArtTheme:@"home" animated:NO];
+
     } return self;
 }
 - (void)setArtTheme:(NSString *)theme animated:(BOOL)animated {
+    if([self.theme isEqualToString:theme] && self.art.image) return;
     self.theme=theme; UIImage *image=Artwork(theme);
+    BOOL home=[theme isEqualToString:@"home"];
+    self.artFill.image=home?ResizeArtwork(image,48):nil; self.artFill.hidden=!home;
+    self.art.layer.mask=home?self.artMask:nil;
+    self.art.contentMode=home?UIViewContentModeScaleAspectFit:UIViewContentModeScaleAspectFill;
     void (^changes)(void)=^{ self.art.image=image; };
-    if (animated && !UIAccessibilityIsReduceMotionEnabled()) [UIView transitionWithView:self.art duration:.20 options:UIViewAnimationOptionTransitionCrossDissolve animations:changes completion:nil];
+    if (animated && !LauncherMotionReduced()) [UIView transitionWithView:self.art duration:.20 options:UIViewAnimationOptionTransitionCrossDissolve animations:changes completion:nil];
     else changes();
-    BOOL home=[theme isEqualToString:@"home"], settings=[theme isEqualToString:@"settings"];
     self.shade.startPoint=CGPointMake(.5,0); self.shade.endPoint=CGPointMake(.5,1);
     self.shade.colors=home ? @[(id)[UIColor colorWithWhite:0 alpha:.06].CGColor,(id)[UIColor colorWithWhite:0 alpha:.14].CGColor,(id)[UIColor colorWithWhite:0 alpha:.92].CGColor] :
         @[(id)[UIColor colorWithWhite:0 alpha:.59].CGColor,(id)[UIColor colorWithWhite:0 alpha:.7].CGColor,(id)[UIColor colorWithWhite:0 alpha:.85].CGColor];
     self.shade.locations=home ? @[@0,@.48,@1] : @[@0,@.55,@1];
-    self.frameLayer.borderColor=(settings?Bone():Accent()).CGColor;
-    UIImage *corner=Glyph(home?@"flame.fill":settings?@"skull":@"chest",settings?Bone():Accent());
-    for (UIImageView *v in self.corners) v.image=corner;
     [self setNeedsLayout];
 }
 - (void)layoutSubviews {
-    [super layoutSubviews]; self.art.frame=self.bounds; self.shade.frame=self.bounds;
-    CGRect g=UIEdgeInsetsInsetRect(self.bounds,self.safeAreaInsets); g=CGRectInset(g,5,5); self.frameLayer.frame=g;
-    CGFloat d=20; for (NSInteger i=0;i<self.corners.count;i++) {
-        CGFloat x=(i%2)?CGRectGetMaxX(g)-d-1:CGRectGetMinX(g)+1;
-        CGFloat y=(i>=2)?CGRectGetMaxY(g)-d-1:CGRectGetMinY(g)+1;
-        self.corners[i].frame=CGRectMake(x,y,d,d);
+    [super layoutSubviews]; self.artFill.frame=self.bounds; self.art.frame=self.bounds; self.shade.frame=self.bounds;
+    if([self.theme isEqualToString:@"home"] && self.art.image) {
+        CGRect area=UIEdgeInsetsInsetRect(self.bounds,UIEdgeInsetsMake(0,self.safeAreaInsets.left,0,self.safeAreaInsets.right));
+        CGSize size=self.art.image.size; if(CGRectGetWidth(area)<=0 || CGRectGetHeight(area)<=0) return;
+        CGFloat scale=MIN(CGRectGetWidth(area)/size.width,CGRectGetHeight(area)/size.height);
+        self.art.frame=CGRectMake(CGRectGetMidX(area)-size.width*scale/2,CGRectGetMidY(area)-size.height*scale/2,size.width*scale,size.height*scale);
+        BOOL horizontal=CGRectGetWidth(self.art.frame)<CGRectGetWidth(self.bounds)-1;
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        self.artMask.frame=self.art.bounds;
+        self.artMask.startPoint=horizontal?CGPointMake(0,.5):CGPointMake(.5,0);
+        self.artMask.endPoint=horizontal?CGPointMake(1,.5):CGPointMake(.5,1);
+        self.artMask.colors=@[(id)UIColor.clearColor.CGColor,(id)UIColor.blackColor.CGColor,(id)UIColor.blackColor.CGColor,(id)UIColor.clearColor.CGColor];
+        self.artMask.locations=@[@0,@.055,@.945,@1]; [CATransaction commit];
     }
 }
 @end
@@ -125,7 +181,7 @@ static UIImage *Glyph(NSString *kind, UIColor *color) {
     self.outline.strokeColor=(highlighted?Accent():self.edge).CGColor;
     self.outline.shadowColor=Accent().CGColor; self.outline.shadowRadius=highlighted?5:0; self.outline.shadowOpacity=highlighted?.65:0; self.outline.shadowOffset=CGSizeZero;
     void (^change)(void)=^{ self.transform=highlighted?CGAffineTransformMakeScale(.98,.98):CGAffineTransformIdentity; };
-    if (UIAccessibilityIsReduceMotionEnabled()) change(); else [UIView animateWithDuration:.12 animations:change];
+    if (LauncherMotionReduced()) change(); else [UIView animateWithDuration:.12 animations:change];
 }
 @end
 static MegabonkButton *ActionButton(NSString *title, UIColor *fill, NSString *glyph) {
@@ -162,21 +218,22 @@ static MegabonkButton *ActionButton(NSString *title, UIColor *fill, NSString *gl
     self.track.backgroundColor=value?[UIColor colorWithRed:.36 green:.22 blue:.09 alpha:1]:[UIColor colorWithWhite:.18 alpha:1];
     self.track.layer.borderColor=(value?Accent():Muted()).CGColor; self.thumb.backgroundColor=value?Accent():[UIColor colorWithWhite:.6 alpha:1];
     self.thumb.text=value?@"✓":@"×"; self.thumb.textColor=Ink();
-    [self setNeedsLayout]; if(animated && !UIAccessibilityIsReduceMotionEnabled()) [UIView animateWithDuration:.16 animations:^{[self layoutIfNeeded];}]; else [self layoutIfNeeded];
+    [self setNeedsLayout]; if(animated && !LauncherMotionReduced()) [UIView animateWithDuration:.16 animations:^{[self layoutIfNeeded];}]; else [self layoutIfNeeded];
 }
 - (void)tap { [self setOn:!self.on animated:YES]; [self sendActionsForControlEvents:UIControlEventValueChanged]; }
 - (BOOL)accessibilityActivate { [self tap]; return YES; }
 @end
-static void SelectionFeedback(void) { [[[UISelectionFeedbackGenerator alloc] init] selectionChanged]; }
+static void SelectionFeedback(void) { if(LauncherHapticsEnabled()) [[[UISelectionFeedbackGenerator alloc] init] selectionChanged]; }
 static void NativeNavigation(UINavigationController *nav) {
     UINavigationBarAppearance *a=[[UINavigationBarAppearance alloc] init]; [a configureWithTransparentBackground]; a.titleTextAttributes=@{NSForegroundColorAttributeName:UIColor.whiteColor};
     nav.navigationBar.standardAppearance=a; nav.navigationBar.scrollEdgeAppearance=a; nav.navigationBar.compactAppearance=a; nav.navigationBar.tintColor=Accent();
     nav.overrideUserInterfaceStyle=UIUserInterfaceStyleDark; nav.modalPresentationStyle=UIModalPresentationFullScreen;
+    [nav setNavigationBarHidden:YES animated:NO];
 }
 static void ModernCell(UITableViewCell *cell, UIColor *color) {
     cell.backgroundColor=UIColor.clearColor;
     UIBackgroundConfiguration *bg=[UIBackgroundConfiguration clearConfiguration]; bg.backgroundColor=color; bg.cornerRadius=12;
-    bg.backgroundInsets=NSDirectionalEdgeInsetsMake(3,0,3,0); bg.strokeColor=[Muted() colorWithAlphaComponent:.25]; bg.strokeWidth=1;
+    bg.backgroundInsets=NSDirectionalEdgeInsetsMake(2,0,2,0); bg.strokeColor=[Muted() colorWithAlphaComponent:.25]; bg.strokeWidth=1;
     cell.backgroundConfiguration=bg;
 }
 
@@ -203,6 +260,9 @@ typedef NS_ENUM(NSInteger, MegabonkPickerPurpose) { PickerNone, PickerSkin, Pick
 - (void)openMenu;
 - (void)openGameplayMods;
 - (NSArray<NSDictionary *> *)packages:(BOOL)gameplay;
+- (BOOL)savePackageDetails:(NSString *)name gameplay:(BOOL)gameplay title:(NSString *)title note:(NSString *)note;
+- (void)exportPackage:(NSString *)name gameplay:(BOOL)gameplay;
+- (NSString *)modStorageSummary;
 - (BOOL)setPackage:(NSString *)name gameplay:(BOOL)gameplay enabled:(BOOL)enabled;
 - (BOOL)deletePackage:(NSString *)name gameplay:(BOOL)gameplay;
 - (BOOL)disablePackages:(BOOL)gameplay;
@@ -242,16 +302,108 @@ static NSString *CleanPlayerName(NSString *name) {
     return name;
 }
 
-@interface MegabonkModsController : UIViewController<UITableViewDataSource,UITableViewDelegate,UISearchBarDelegate>
+static UIButton *CompactButton(NSString *title) {
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:title forState:UIControlStateNormal]; [b setTitleColor:Accent() forState:UIControlStateNormal];
+    b.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    b.backgroundColor=Panel(); b.layer.cornerRadius=8; b.layer.borderWidth=1; b.layer.borderColor=[Accent() colorWithAlphaComponent:.55].CGColor;
+    [b.heightAnchor constraintEqualToConstant:44].active=YES;
+    return b;
+}
+static UIScrollView *PanelScroll(UIView *panel, UIStackView *stack) {
+    UIScrollView *scroll=[[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints=NO; scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
+    [panel addSubview:scroll]; stack.translatesAutoresizingMaskIntoConstraints=NO; stack.axis=UILayoutConstraintAxisVertical; stack.spacing=8;
+    [scroll addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:panel.topAnchor constant:12],[scroll.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor constant:-12],
+        [scroll.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:16],[scroll.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-16],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],[stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],[stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]
+    ]]; return scroll;
+}
+@interface MegabonkPanelController : UIViewController
+@property(nonatomic,strong) UIStackView *stack;
+@property(nonatomic,strong) UIView *panel;
+- (instancetype)initWithHeading:(NSString *)heading;
+- (void)closePanel;
+@end
+@implementation MegabonkPanelController {
+    NSString *_heading;
+}
+- (instancetype)initWithHeading:(NSString *)heading {
+    if((self=[super init])) { _heading=[heading copy]; self.modalPresentationStyle=UIModalPresentationOverFullScreen; self.modalTransitionStyle=UIModalTransitionStyleCrossDissolve; self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark; }
+    return self;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad]; self.view.backgroundColor=[UIColor colorWithWhite:0 alpha:.72];
+    self.panel=[[UIView alloc] init]; self.panel.translatesAutoresizingMaskIntoConstraints=NO; self.panel.backgroundColor=[UIColor colorWithRed:.12 green:.15 blue:.15 alpha:1]; self.panel.layer.cornerRadius=14; self.panel.clipsToBounds=YES;
+    [self.view addSubview:self.panel]; UILayoutGuide *g=self.view.safeAreaLayoutGuide;
+    NSLayoutConstraint *w=[self.panel.widthAnchor constraintEqualToAnchor:g.widthAnchor constant:-24]; w.priority=UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint *h=[self.panel.heightAnchor constraintEqualToConstant:355]; h.priority=UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint *center=[self.panel.centerYAnchor constraintEqualToAnchor:g.centerYAnchor]; center.priority=UILayoutPriorityDefaultLow;
+    [NSLayoutConstraint activateConstraints:@[w,h,center,
+        [self.panel.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],[self.panel.leadingAnchor constraintGreaterThanOrEqualToAnchor:g.leadingAnchor constant:12],
+        [self.panel.trailingAnchor constraintLessThanOrEqualToAnchor:g.trailingAnchor constant:-12],[self.panel.widthAnchor constraintLessThanOrEqualToConstant:620],
+        [self.panel.topAnchor constraintGreaterThanOrEqualToAnchor:g.topAnchor constant:6],[self.panel.bottomAnchor constraintLessThanOrEqualToAnchor:g.bottomAnchor constant:-6],
+        [self.panel.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-4],
+        [self.panel.heightAnchor constraintGreaterThanOrEqualToConstant:40]
+    ]];
+    UILabel *heading=Text(_heading,21,UIFontWeightBold,UIColor.whiteColor); heading.numberOfLines=1;
+    UIButton *close=CompactButton(@"Close"); [close.widthAnchor constraintEqualToConstant:72].active=YES;
+    [close addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
+    UIView *spacer=[[UIView alloc] init];
+    [heading setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *header=[[UIStackView alloc] initWithArrangedSubviews:@[heading,spacer,close]]; header.alignment=UIStackViewAlignmentCenter; header.spacing=8;
+    self.stack=[[UIStackView alloc] initWithArrangedSubviews:@[header]]; PanelScroll(self.panel,self.stack);
+}
+- (void)closePanel { [self.view endEditing:YES]; [self dismissViewControllerAnimated:!LauncherMotionReduced() completion:nil]; }
+@end
+static UITextField *LauncherField(NSString *placeholder) {
+    UITextField *field=[[UITextField alloc] init]; field.placeholder=placeholder;
+    field.attributedPlaceholder=[[NSAttributedString alloc] initWithString:placeholder attributes:@{NSForegroundColorAttributeName:Muted()}];
+    field.textColor=UIColor.whiteColor; field.font=[UIFont systemFontOfSize:14]; field.clearButtonMode=UITextFieldViewModeWhileEditing;
+    field.backgroundColor=[UIColor colorWithRed:.16 green:.20 blue:.20 alpha:.96]; field.layer.cornerRadius=8; field.layer.borderWidth=1; field.layer.borderColor=[Muted() colorWithAlphaComponent:.25].CGColor;
+    UIView *padding=[[UIView alloc] initWithFrame:CGRectMake(0,0,12,1)]; field.leftView=padding; field.leftViewMode=UITextFieldViewModeAlways;
+    return field;
+}
+@interface MegabonkModCell : UITableViewCell
+@property(nonatomic,strong) MegabonkToggle *modToggle;
+@property(nonatomic,strong) UIButton *trash;
+@property(nonatomic,copy) NSString *representedName;
+@property(nonatomic,assign) BOOL gameplay;
+@end
+@implementation MegabonkModCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if((self=[super initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuseIdentifier])) {
+        ModernCell(self,Panel()); self.selectionStyle=UITableViewCellSelectionStyleNone;
+        self.textLabel.textColor=UIColor.whiteColor; self.textLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]; self.textLabel.lineBreakMode=NSLineBreakByTruncatingTail;
+        self.detailTextLabel.textColor=Muted(); self.detailTextLabel.font=[UIFont systemFontOfSize:11.5]; self.detailTextLabel.lineBreakMode=NSLineBreakByTruncatingTail;
+        self.modToggle=[[MegabonkToggle alloc] init];
+        self.trash=[UIButton buttonWithType:UIButtonTypeSystem]; [self.trash setImage:[UIImage systemImageNamed:@"trash"] forState:UIControlStateNormal]; self.trash.tintColor=[UIColor colorWithRed:.95 green:.61 blue:.45 alpha:1];
+        [self.trash.widthAnchor constraintEqualToConstant:44].active=YES; [self.trash.heightAnchor constraintEqualToConstant:44].active=YES;
+        UIStackView *accessory=[[UIStackView alloc] initWithArrangedSubviews:@[self.modToggle,self.trash]];
+        accessory.spacing=5; accessory.alignment=UIStackViewAlignmentCenter; accessory.frame=CGRectMake(0,0,114,44); self.accessoryView=accessory;
+    } return self;
+}
+- (void)prepareForReuse { [super prepareForReuse]; self.representedName=nil; }
+@end
+@interface MegabonkModsController : UIViewController<UITableViewDataSource,UITableViewDelegate,UITextFieldDelegate>
 @property(nonatomic,weak) MegabonkSkinPicker *owner;
 @property(nonatomic,strong) MegabonkLauncherBackdrop *backdrop;
 @property(nonatomic,strong) UITableView *table;
 @property(nonatomic,strong) UISegmentedControl *tabs;
-@property(nonatomic,strong) UISearchBar *search;
+@property(nonatomic,strong) UITextField *search;
+@property(nonatomic,strong) UIButton *filterButton;
+@property(nonatomic,strong) UIButton *sortButton;
 @property(nonatomic,strong) UILabel *footer;
 @property(nonatomic,strong) UILabel *toast;
+@property(nonatomic,strong) NSArray<NSDictionary *> *allRows;
 @property(nonatomic,strong) NSArray<NSDictionary *> *rows;
 @property(nonatomic,assign) BOOL gameplay;
+@property(nonatomic,assign) NSInteger filterMode;
+@property(nonatomic,assign) NSInteger sortMode;
 @property(nonatomic,assign) NSUInteger toastGeneration;
 - (instancetype)initWithOwner:(MegabonkSkinPicker *)owner gameplay:(BOOL)gameplay;
 - (void)reloadPackages;
@@ -259,81 +411,206 @@ static NSString *CleanPlayerName(NSString *name) {
 @end
 @implementation MegabonkModsController
 - (instancetype)initWithOwner:(MegabonkSkinPicker *)owner gameplay:(BOOL)gameplay {
-    if((self=[super init])) { self.owner=owner; self.gameplay=gameplay; self.title=@"Mods"; self.rows=@[]; } return self;
+    if((self=[super init])) { self.owner=owner; self.gameplay=gameplay; self.title=@"Mods"; self.rows=@[]; self.allRows=@[]; } return self;
 }
 - (void)loadView { self.backdrop=[[MegabonkLauncherBackdrop alloc] initWithFrame:CGRectZero]; self.view=self.backdrop; }
 - (void)viewDidLoad {
     [super viewDidLoad];
     [self.backdrop setArtTheme:self.gameplay?@"gameplay":@"skins" animated:NO];
-    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Done" style:UIBarButtonItemStyleDone target:self action:@selector(done)];
-    self.tabs=[[UISegmentedControl alloc] initWithItems:@[@"Skins",@"Gameplay"]]; self.tabs.selectedSegmentIndex=self.gameplay?1:0; self.tabs.selectedSegmentTintColor=[UIColor colorWithRed:.43 green:.25 blue:.12 alpha:1];
+    self.tabs=[[UISegmentedControl alloc] initWithItems:@[@"Skins",@"Gameplay"]]; self.tabs.selectedSegmentIndex=self.gameplay?1:0;
+    self.tabs.backgroundColor=Panel(); self.tabs.selectedSegmentTintColor=[UIColor colorWithRed:.43 green:.25 blue:.12 alpha:1];
     [self.tabs setTitleTextAttributes:@{NSForegroundColorAttributeName:UIColor.whiteColor} forState:UIControlStateNormal];
     [self.tabs addTarget:self action:@selector(changeTab) forControlEvents:UIControlEventValueChanged];
-    self.search=[[UISearchBar alloc] init]; self.search.placeholder=@"Search installed mods"; self.search.delegate=self; self.search.searchBarStyle=UISearchBarStyleMinimal;
-    MegabonkButton *import=ActionButton(@"+  Import ZIP",Panel(),nil); [import addTarget:self action:@selector(pick) forControlEvents:UIControlEventTouchUpInside]; [import.widthAnchor constraintGreaterThanOrEqualToConstant:122].active=YES;
-    UIStackView *tools=[[UIStackView alloc] initWithArrangedSubviews:@[import,self.search]]; tools.spacing=8; tools.alignment=UIStackViewAlignmentCenter;
-    self.table=[[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain]; self.table.backgroundColor=UIColor.clearColor; self.table.separatorStyle=UITableViewCellSeparatorStyleNone; self.table.dataSource=self; self.table.delegate=self; self.table.rowHeight=64;
+    [self.tabs.heightAnchor constraintEqualToConstant:40].active=YES;
+    [self.tabs.widthAnchor constraintGreaterThanOrEqualToConstant:172].active=YES;
+    UILabel *title=Text(@"Mods",20,UIFontWeightBold,UIColor.whiteColor); title.numberOfLines=1;
+    UIButton *help=[UIButton buttonWithType:UIButtonTypeSystem]; [help setImage:[UIImage systemImageNamed:@"info.circle"] forState:UIControlStateNormal]; help.tintColor=Accent(); help.accessibilityLabel=@"Modding guide";
+    [help.widthAnchor constraintEqualToConstant:44].active=YES; [help.heightAnchor constraintEqualToConstant:44].active=YES;
+    [help addTarget:self action:@selector(openGuide) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *leading=[[UIStackView alloc] initWithArrangedSubviews:@[title,help]]; leading.alignment=UIStackViewAlignmentCenter;
+    UIButton *done=CompactButton(@"Done"); [done.widthAnchor constraintEqualToConstant:72].active=YES;
+    [done addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *header=[[UIStackView alloc] initWithArrangedSubviews:@[leading,self.tabs,done]];
+    header.alignment=UIStackViewAlignmentCenter; header.distribution=UIStackViewDistributionEqualSpacing; header.spacing=6;
+    self.search=LauncherField(@"Search name or note"); self.search.delegate=self; self.search.returnKeyType=UIReturnKeySearch;
+    [self.search addTarget:self action:@selector(searchChanged) forControlEvents:UIControlEventEditingChanged];
+    [self.search.heightAnchor constraintEqualToConstant:44].active=YES; [self.search setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    MegabonkButton *import=ActionButton(@"+ Import ZIP",Panel(),nil); import.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]; [import addTarget:self action:@selector(pick) forControlEvents:UIControlEventTouchUpInside]; [import.widthAnchor constraintGreaterThanOrEqualToConstant:104].active=YES;
+    self.filterButton=CompactButton(@"All ▾"); [self.filterButton.widthAnchor constraintGreaterThanOrEqualToConstant:76].active=YES;
+    self.sortButton=CompactButton(@"Name ▾"); [self.sortButton.widthAnchor constraintGreaterThanOrEqualToConstant:86].active=YES;
+    [self refreshMenus];
+    UIStackView *tools=[[UIStackView alloc] initWithArrangedSubviews:@[import,self.search,self.filterButton,self.sortButton]]; tools.spacing=6; tools.alignment=UIStackViewAlignmentCenter;
+    self.table=[[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain]; self.table.backgroundColor=UIColor.clearColor; self.table.separatorStyle=UITableViewCellSeparatorStyleNone; self.table.dataSource=self; self.table.delegate=self; self.table.rowHeight=52;
+    [self.table registerClass:MegabonkModCell.class forCellReuseIdentifier:@"LauncherMod"];
     self.table.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag; self.table.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
-    self.footer=Text(@"",12,UIFontWeightMedium,UIColor.whiteColor);
-    UIButton *disable=[UIButton buttonWithType:UIButtonTypeSystem]; [disable setTitle:@"Disable all" forState:UIControlStateNormal]; [disable setTitleColor:Accent() forState:UIControlStateNormal]; [disable addTarget:self action:@selector(disableAll) forControlEvents:UIControlEventTouchUpInside]; [disable.widthAnchor constraintGreaterThanOrEqualToConstant:90].active=YES;
-    UIStackView *foot=[[UIStackView alloc] initWithArrangedSubviews:@[self.footer,disable]]; foot.alignment=UIStackViewAlignmentCenter; foot.spacing=12;
-    self.toast=Text(@"",12,UIFontWeightSemibold,UIColor.whiteColor); self.toast.textAlignment=NSTextAlignmentCenter; self.toast.backgroundColor=[UIColor colorWithRed:.19 green:.27 blue:.16 alpha:.96]; self.toast.layer.cornerRadius=10; self.toast.clipsToBounds=YES; self.toast.hidden=YES;
-    UILabel *credit=Text(@"Art reference: TheGamer",10,UIFontWeightRegular,Muted()); credit.textAlignment=NSTextAlignmentRight; credit.hidden=!(Artwork(@"skins") || Artwork(@"gameplay"));
-    [self.toast.heightAnchor constraintGreaterThanOrEqualToConstant:30].active=YES;
-    UIStackView *tabRow=[[UIStackView alloc] initWithArrangedSubviews:@[self.tabs]]; tabRow.alignment=UIStackViewAlignmentCenter; tabRow.axis=UILayoutConstraintAxisVertical; [self.tabs.widthAnchor constraintGreaterThanOrEqualToConstant:220].active=YES;
-    UIStackView *content=[[UIStackView alloc] initWithArrangedSubviews:@[tabRow,tools,self.table,foot,self.toast,credit]];
-    content.translatesAutoresizingMaskIntoConstraints=NO; content.axis=UILayoutConstraintAxisVertical; content.spacing=7; [self.view addSubview:content];
+    self.footer=Text(@"",11.5,UIFontWeightMedium,UIColor.whiteColor); self.footer.numberOfLines=2;
+    UIButton *disable=[UIButton buttonWithType:UIButtonTypeSystem]; [disable setTitle:@"Disable all" forState:UIControlStateNormal]; [disable setTitleColor:Accent() forState:UIControlStateNormal]; disable.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]; [disable addTarget:self action:@selector(disableAll) forControlEvents:UIControlEventTouchUpInside]; [disable.widthAnchor constraintGreaterThanOrEqualToConstant:84].active=YES; [disable.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
+    UILabel *credit=Text(@"Art reference: TheGamer",9,UIFontWeightRegular,Muted()); credit.textAlignment=NSTextAlignmentRight; credit.hidden=!([[NSFileManager defaultManager] fileExistsAtPath:ArtworkPath(@"skins")] || [[NSFileManager defaultManager] fileExistsAtPath:ArtworkPath(@"gameplay")]);
+    [credit setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *foot=[[UIStackView alloc] initWithArrangedSubviews:@[self.footer,credit,disable]]; foot.alignment=UIStackViewAlignmentCenter; foot.spacing=8;
+    self.toast=Text(@"",12,UIFontWeightSemibold,UIColor.whiteColor); self.toast.textAlignment=NSTextAlignmentCenter; self.toast.backgroundColor=[UIColor colorWithRed:.19 green:.27 blue:.16 alpha:.97]; self.toast.layer.cornerRadius=8; self.toast.clipsToBounds=YES; self.toast.hidden=YES; self.toast.userInteractionEnabled=NO; self.toast.translatesAutoresizingMaskIntoConstraints=NO;
+    UIStackView *content=[[UIStackView alloc] initWithArrangedSubviews:@[header,tools,self.table,foot]];
+    content.translatesAutoresizingMaskIntoConstraints=NO; content.axis=UILayoutConstraintAxisVertical; content.spacing=4; [self.view addSubview:content];
+    [self.view addSubview:self.toast];
     UILayoutGuide *g=self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[[content.topAnchor constraintEqualToAnchor:g.topAnchor constant:6],[content.leadingAnchor constraintGreaterThanOrEqualToAnchor:g.leadingAnchor constant:22],[content.trailingAnchor constraintLessThanOrEqualToAnchor:g.trailingAnchor constant:-22],[content.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],[content.widthAnchor constraintLessThanOrEqualToConstant:900],[content.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-8]]];
-    NSLayoutConstraint *w=[content.widthAnchor constraintEqualToAnchor:g.widthAnchor constant:-44]; w.priority=UILayoutPriorityDefaultHigh; w.active=YES;
+    [NSLayoutConstraint activateConstraints:@[[content.topAnchor constraintEqualToAnchor:g.topAnchor constant:5],[content.leadingAnchor constraintGreaterThanOrEqualToAnchor:g.leadingAnchor constant:16],[content.trailingAnchor constraintLessThanOrEqualToAnchor:g.trailingAnchor constant:-16],[content.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],[content.widthAnchor constraintLessThanOrEqualToConstant:900],[content.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-4],
+        [self.toast.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],[self.toast.bottomAnchor constraintEqualToAnchor:foot.topAnchor constant:-4],
+        [self.toast.widthAnchor constraintLessThanOrEqualToAnchor:content.widthAnchor],[self.toast.widthAnchor constraintGreaterThanOrEqualToConstant:250],
+        [self.toast.heightAnchor constraintGreaterThanOrEqualToConstant:32]]];
+    NSLayoutConstraint *w=[content.widthAnchor constraintEqualToAnchor:g.widthAnchor constant:-32]; w.priority=UILayoutPriorityDefaultHigh; w.active=YES;
+    NSLayoutConstraint *tw=[self.toast.widthAnchor constraintEqualToConstant:332]; tw.priority=UILayoutPriorityDefaultHigh; tw.active=YES;
     [self.table setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisVertical];
+    [self.table setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisVertical];
     [self reloadPackages];
 }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reloadPackages]; }
-- (void)done { [self.view endEditing:YES]; [self dismissViewControllerAnimated:YES completion:nil]; }
-- (void)changeTab { self.gameplay=self.tabs.selectedSegmentIndex==1; [self.backdrop setArtTheme:self.gameplay?@"gameplay":@"skins" animated:YES]; [self reloadPackages]; SelectionFeedback(); }
-- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)text { [self reloadPackages]; }
-- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; }
+- (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; BOOL tall=CGRectGetHeight(self.view.bounds)>500; CGFloat h=tall?64:52; if(self.table.rowHeight!=h) self.table.rowHeight=h; }
+- (void)done { [self.view endEditing:YES]; [self dismissViewControllerAnimated:!LauncherMotionReduced() completion:nil]; }
+- (void)changeTab { self.gameplay=self.tabs.selectedSegmentIndex==1; self.filterMode=0; [self refreshMenus]; [self.backdrop setArtTheme:self.gameplay?@"gameplay":@"skins" animated:YES]; [self reloadPackages]; SelectionFeedback(); }
+- (BOOL)textFieldShouldReturn:(UITextField *)field { [field resignFirstResponder]; return YES; }
+- (void)searchChanged { [self applyListFilter]; }
 - (void)pick { [self.view endEditing:YES]; [self.owner pickMod:self.gameplay]; }
+- (void)refreshMenus {
+    NSArray *filters=@[@"All",@"Enabled",@"Disabled"]; NSArray *sorts=@[@"Name",@"Newest",@"Size"];
+    [self.filterButton setTitle:[filters[self.filterMode] stringByAppendingString:@" ▾"] forState:UIControlStateNormal];
+    [self.sortButton setTitle:[sorts[self.sortMode] stringByAppendingString:@" ▾"] forState:UIControlStateNormal];
+    __weak MegabonkModsController *weakSelf=self;
+    NSMutableArray *filterActions=[NSMutableArray array], *sortActions=[NSMutableArray array];
+    for(NSInteger i=0;i<3;i++) {
+        UIAction *filter=[UIAction actionWithTitle:filters[i] image:nil identifier:nil handler:^(__unused UIAction *action){ MegabonkModsController *strong=weakSelf; if(!strong) return; strong.filterMode=i; [strong refreshMenus]; [strong applyListFilter]; }];
+        filter.state=self.filterMode==i?UIMenuElementStateOn:UIMenuElementStateOff; [filterActions addObject:filter];
+        UIAction *sort=[UIAction actionWithTitle:sorts[i] image:nil identifier:nil handler:^(__unused UIAction *action){ MegabonkModsController *strong=weakSelf; if(!strong) return; strong.sortMode=i; [strong refreshMenus]; [strong applyListFilter]; }];
+        sort.state=self.sortMode==i?UIMenuElementStateOn:UIMenuElementStateOff; [sortActions addObject:sort];
+    }
+    self.filterButton.menu=[UIMenu menuWithTitle:@"Filter mods" children:filterActions]; self.filterButton.showsMenuAsPrimaryAction=YES;
+    self.sortButton.menu=[UIMenu menuWithTitle:@"Sort mods" children:sortActions]; self.sortButton.showsMenuAsPrimaryAction=YES;
+}
 - (void)reloadPackages {
-    NSArray<NSDictionary *> *all=[self.owner packages:self.gameplay]; NSString *q=self.search.text ?: @"";
-    NSMutableArray *visible=[NSMutableArray array]; NSUInteger count=0;
-    for (NSDictionary *row in all) { if([row[@"enabled"] boolValue]) count++; if(!q.length || [row[@"title"] localizedCaseInsensitiveContainsString:q]) [visible addObject:row]; }
-    self.rows=visible; self.footer.text=self.gameplay?[NSString stringWithFormat:@"%lu enabled · Restart to apply · No score submissions with gameplay mods",(unsigned long)count]:[NSString stringWithFormat:@"%lu of 3 skins enabled · One per character",(unsigned long)count];
-    [self.table reloadData];
-    if(!all.count) { UILabel *empty=Text(@"No packages installed. Import a converted ZIP from Files.",15,UIFontWeightMedium,Muted()); empty.textAlignment=NSTextAlignmentCenter; self.table.backgroundView=empty; }
+    self.allRows=[self.owner packages:self.gameplay]?:@[];
+    [self applyListFilter];
+}
+- (void)updateFooter {
+    NSUInteger count=0; for(NSDictionary *row in self.allRows) if([row[@"enabled"] boolValue]) count++;
+    self.footer.text=self.gameplay?[NSString stringWithFormat:@"%lu of 4 enabled · Restart to apply · No ranked scores",(unsigned long)count]:[NSString stringWithFormat:@"%lu of 3 skins enabled · One per character",(unsigned long)count];
+}
+- (void)applyListFilter {
+    NSString *q=[self.search.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@"";
+    NSMutableArray *visible=[NSMutableArray array];
+    for(NSDictionary *row in self.allRows) {
+        BOOL on=[row[@"enabled"] boolValue];
+        if((self.filterMode==1&&!on)||(self.filterMode==2&&on)) continue;
+        if(!q.length || [row[@"title"] localizedCaseInsensitiveContainsString:q] || [row[@"note"] localizedCaseInsensitiveContainsString:q]) [visible addObject:row];
+    }
+    NSInteger sort=self.sortMode;
+    [visible sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b) {
+        NSComparisonResult order=NSOrderedSame;
+        if(sort==1) order=[b[@"date"] compare:a[@"date"]];
+        else if(sort==2) order=[b[@"bytes"] compare:a[@"bytes"]];
+        if(order==NSOrderedSame) order=[a[@"title"] localizedStandardCompare:b[@"title"]];
+        return order==NSOrderedSame?[a[@"name"] compare:b[@"name"]]:order;
+    }];
+    self.rows=visible; [self updateFooter]; [self.table reloadData];
+    if(!visible.count) { UILabel *empty=Text(self.allRows.count?@"No matching mods.":@"No packages installed. Import a converted ZIP from Files.",14,UIFontWeightMedium,Muted()); empty.textAlignment=NSTextAlignmentCenter; self.table.backgroundView=empty; }
     else self.table.backgroundView=nil;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return self.rows.count; }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
-    NSDictionary *row=self.rows[path.row]; NSString *name=row[@"name"]; BOOL gameplay=self.gameplay;
-    UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-    ModernCell(cell,Panel()); cell.selectionStyle=UITableViewCellSelectionStyleNone;
-    cell.textLabel.text=row[@"title"]; cell.textLabel.textColor=UIColor.whiteColor; cell.textLabel.font=[UIFont systemFontOfSize:16 weight:UIFontWeightSemibold]; cell.textLabel.lineBreakMode=NSLineBreakByTruncatingMiddle;
-    cell.detailTextLabel.text=[NSString stringWithFormat:@"%@ · %@",gameplay?@"Gameplay":@"Skin",row[@"size"]]; cell.detailTextLabel.textColor=Muted();
-    cell.imageView.image=Glyph(gameplay?@"sword":@"chest",Accent());
-    MegabonkToggle *toggle=[[MegabonkToggle alloc] init]; toggle.on=[row[@"enabled"] boolValue]; toggle.accessibilityLabel=[NSString stringWithFormat:@"Enable %@",row[@"title"]];
-    UIButton *trash=[UIButton buttonWithType:UIButtonTypeSystem]; [trash setImage:[UIImage systemImageNamed:@"trash"] forState:UIControlStateNormal]; trash.tintColor=[UIColor colorWithRed:.95 green:.61 blue:.45 alpha:1]; trash.accessibilityLabel=[NSString stringWithFormat:@"Delete %@",row[@"title"]];
-    [trash.widthAnchor constraintEqualToConstant:44].active=YES; [trash.heightAnchor constraintEqualToConstant:44].active=YES;
-    __weak MegabonkModsController *weakSelf=self; __weak MegabonkToggle *weakToggle=toggle;
-    [toggle addAction:[UIAction actionWithHandler:^(__unused UIAction *a) {
+    MegabonkModCell *cell=(MegabonkModCell *)[table dequeueReusableCellWithIdentifier:@"LauncherMod" forIndexPath:path];
+    NSDictionary *row=self.rows[path.row]; cell.representedName=row[@"name"]; cell.gameplay=self.gameplay;
+    cell.textLabel.text=row[@"title"];
+    NSString *meta=[NSString stringWithFormat:@"%@ · %@",self.gameplay?@"Gameplay":@"Skin",row[@"size"]];
+    if([row[@"note"] length]) meta=[meta stringByAppendingFormat:@" · %@",row[@"note"]];
+    cell.detailTextLabel.text=meta; cell.imageView.image=Glyph(self.gameplay?@"sword":@"chest",Accent());
+    cell.modToggle.on=[row[@"enabled"] boolValue]; cell.modToggle.accessibilityLabel=[NSString stringWithFormat:@"Enable %@",row[@"title"]];
+    cell.trash.accessibilityLabel=[NSString stringWithFormat:@"Delete %@",row[@"title"]];
+    // Reused cells never retain an action associated with another filename.
+    [cell.modToggle removeTarget:self action:@selector(toggleMod:) forControlEvents:UIControlEventValueChanged];
+    [cell.modToggle addTarget:self action:@selector(toggleMod:) forControlEvents:UIControlEventValueChanged];
+    [cell.trash removeTarget:self action:@selector(deleteMod:) forControlEvents:UIControlEventTouchUpInside];
+    [cell.trash addTarget:self action:@selector(deleteMod:) forControlEvents:UIControlEventTouchUpInside]; return cell;
+}
+- (MegabonkModCell *)cellForControl:(UIView *)control {
+    UIView *view=control; while(view && ![view isKindOfClass:MegabonkModCell.class]) view=view.superview;
+    return (MegabonkModCell *)view;
+}
+- (NSDictionary *)cachedRow:(NSString *)name {
+    for(NSDictionary *row in self.allRows) if([row[@"name"] isEqualToString:name]) return row; return nil;
+}
+- (void)toggleMod:(MegabonkToggle *)sender {
+    MegabonkModCell *cell=[self cellForControl:sender]; NSString *name=cell.representedName;
+    if(!name || cell.gameplay!=self.gameplay) return;
+    NSDictionary *row=[self cachedRow:name]; if(!row) return;
+    BOOL on=sender.on;
+    if(![self.owner setPackage:name gameplay:self.gameplay enabled:on]) {
+        [sender setOn:[row[@"enabled"] boolValue] animated:YES];
+        [self.owner message:self.gameplay?@"Enable up to four gameplay packages. Check that the file exists.":@"Enable up to three skins. Check that the file exists."]; return;
+    }
+    NSMutableDictionary *changed=[row mutableCopy]; changed[@"enabled"]=@(on);
+    NSMutableArray *all=[self.allRows mutableCopy]; NSUInteger i=[all indexOfObjectIdenticalTo:row]; if(i!=NSNotFound) all[i]=changed; self.allRows=all;
+    if(self.filterMode) [self applyListFilter]; // only reload if the active filter changes row membership
+    else {
+        NSMutableArray *visible=[self.rows mutableCopy]; NSUInteger j=[visible indexOfObjectIdenticalTo:row]; if(j!=NSNotFound) visible[j]=changed; self.rows=visible;
+        [self updateFooter];
+    }
+    SelectionFeedback(); if(self.gameplay) [self showToast:@"Choice saved · Restart to apply"];
+}
+- (void)deleteMod:(UIButton *)sender {
+    MegabonkModCell *cell=[self cellForControl:sender]; NSString *name=cell.representedName; BOOL gameplay=cell.gameplay;
+    if(!name || gameplay!=self.gameplay) return; NSDictionary *row=[self cachedRow:name]; if(!row) return;
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Delete installed mod?" message:[NSString stringWithFormat:@"%@ will be disabled and its imported ZIP removed. Your original ZIP and saves are not deleted.",row[@"title"]] preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    __weak MegabonkModsController *weakSelf=self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
         MegabonkModsController *strong=weakSelf; if(!strong) return;
-        if(![strong.owner setPackage:name gameplay:gameplay enabled:weakToggle.on]) { [strong.owner message:gameplay?@"Enable up to four gameplay packages. Check that the file exists.":@"Enable up to three skins. Check that the file exists."]; }
-        else { SelectionFeedback(); if(gameplay) [strong showToast:@"Choice saved · Restart to apply"]; }
+        if([strong.owner deletePackage:name gameplay:gameplay]) [strong showToast:gameplay?@"Removed · Restart to apply":@"Mod removed"];
+        else [strong.owner message:@"Could not delete the mod. Check installed files."];
         [strong reloadPackages];
-    }] forControlEvents:UIControlEventValueChanged];
-    [trash addAction:[UIAction actionWithHandler:^(__unused UIAction *a) {
+    }]];
+    [self presentViewController:alert animated:!LauncherMotionReduced() completion:nil];
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [table deselectRowAtIndexPath:path animated:NO]; if(path.row>=self.rows.count) return;
+    [self.view endEditing:YES]; [self openDetails:self.rows[path.row]];
+}
+- (void)openDetails:(NSDictionary *)row {
+    NSString *name=row[@"name"]; BOOL gameplay=self.gameplay;
+    MegabonkPanelController *panel=[[MegabonkPanelController alloc] initWithHeading:@"Mod details"]; [panel loadViewIfNeeded];
+    UILabel *type=Text([NSString stringWithFormat:@"%@ · %@",gameplay?@"Gameplay mod":@"Skin mod",[row[@"enabled"] boolValue]?@"Enabled":@"Disabled"],13,UIFontWeightSemibold,Accent());
+    [panel.stack addArrangedSubview:type];
+    [panel.stack addArrangedSubview:Text(@"Display name",12,UIFontWeightSemibold,Muted())];
+    UITextField *title=LauncherField([row[@"original"] stringByDeletingPathExtension]); title.text=row[@"customTitle"]; [title.heightAnchor constraintEqualToConstant:40].active=YES; [panel.stack addArrangedSubview:title];
+    [panel.stack addArrangedSubview:Text(@"Personal note",12,UIFontWeightSemibold,Muted())];
+    UITextView *note=[[UITextView alloc] init]; note.text=row[@"note"]; note.font=[UIFont systemFontOfSize:14]; note.textColor=UIColor.whiteColor; note.backgroundColor=[UIColor colorWithRed:.16 green:.20 blue:.20 alpha:1]; note.layer.cornerRadius=8; note.layer.borderWidth=1; note.layer.borderColor=[Muted() colorWithAlphaComponent:.25].CGColor;
+    [note.heightAnchor constraintEqualToConstant:56].active=YES; [panel.stack addArrangedSubview:note];
+    NSString *date=[NSDateFormatter localizedStringFromDate:row[@"date"] dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterNoStyle];
+    UILabel *meta=Text([NSString stringWithFormat:@"Original ZIP: %@\nSize: %@ · %@: %@",row[@"original"],row[@"size"],[row[@"dateKnown"] boolValue]?@"Imported":@"File date",date],11.5,UIFontWeightRegular,Muted());
+    [panel.stack addArrangedSubview:meta];
+    UIButton *exportButton=CompactButton(@"Export ZIP"), *reset=CompactButton(@"Reset name");
+    MegabonkButton *save=ActionButton(@"Save changes",[UIColor colorWithRed:.57 green:.28 blue:.12 alpha:1],nil);
+    save.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    __weak MegabonkModsController *weakSelf=self; __weak MegabonkPanelController *weakPanel=panel;
+    [exportButton addAction:[UIAction actionWithHandler:^(__unused UIAction *a){ [weakPanel.view endEditing:YES]; [weakSelf.owner exportPackage:name gameplay:gameplay]; }] forControlEvents:UIControlEventTouchUpInside];
+    [reset addAction:[UIAction actionWithHandler:^(__unused UIAction *a){ title.text=@""; }] forControlEvents:UIControlEventTouchUpInside];
+    [save addAction:[UIAction actionWithHandler:^(__unused UIAction *a){
         MegabonkModsController *strong=weakSelf; if(!strong) return;
-        UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Delete installed mod?" message:[NSString stringWithFormat:@"%@ will be disabled and its imported ZIP removed. Your original ZIP and saves are not deleted.",row[@"title"]] preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
-            if([strong.owner deletePackage:name gameplay:gameplay]) [strong showToast:gameplay?@"Removed · Restart to apply":@"Mod removed"];
-            else [strong.owner message:@"Could not delete the mod. Check installed files."];
-            [strong reloadPackages];
-        }]]; [strong presentViewController:alert animated:YES completion:nil];
+        if(title.text.length>72 || note.text.length>240) { [strong.owner message:@"Display name: up to 72 characters. Note: up to 240 characters."]; return; }
+        if(![strong.owner savePackageDetails:name gameplay:gameplay title:title.text?:@"" note:note.text?:@""]) { [strong.owner message:@"Could not save mod details."]; return; }
+        [weakPanel.view endEditing:YES]; [weakPanel dismissViewControllerAnimated:!LauncherMotionReduced() completion:^{ [strong reloadPackages]; [strong showToast:@"Mod details saved"]; }];
     }] forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *accessory=[[UIStackView alloc] initWithArrangedSubviews:@[toggle,trash]]; accessory.spacing=5; accessory.alignment=UIStackViewAlignmentCenter; accessory.frame=CGRectMake(0,0,114,44); cell.accessoryView=accessory;
-    return cell;
+    UIStackView *actions=[[UIStackView alloc] initWithArrangedSubviews:@[exportButton,reset,save]]; actions.distribution=UIStackViewDistributionFillEqually; actions.alignment=UIStackViewAlignmentCenter; actions.spacing=7; [panel.stack addArrangedSubview:actions];
+    [self presentViewController:panel animated:!LauncherMotionReduced() completion:nil];
+}
+- (void)openGuide {
+    [self.view endEditing:YES]; MegabonkPanelController *panel=[[MegabonkPanelController alloc] initWithHeading:@"Modding guide"]; [panel loadViewIfNeeded];
+    NSArray *headings=@[@"Skins",@"Gameplay mods",@"Converting PC mods"];
+    NSArray *descriptions=@[@"Import a converted skin ZIP. Enable up to three, one per character. Appearance only; original stats and weapons remain unchanged.",@"Import compatible iOS content or Lua ZIPs. Enable up to four. Restart after changes; ranked score submission is disabled.",@"Convert supported PC mod ZIPs first. Windows DLLs and unsupported mod types are not compatible."];
+    for(NSUInteger i=0;i<headings.count;i++) { [panel.stack addArrangedSubview:Text(headings[i],15,UIFontWeightSemibold,Accent())]; [panel.stack addArrangedSubview:Text(descriptions[i],12,UIFontWeightRegular,Muted())]; }
+    UIButton *guide=CompactButton(@"Converter guide"); [guide addAction:[UIAction actionWithHandler:^(__unused UIAction *a){
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://github.com/alfaizusman/megabonk-ios#readme"] options:@{} completionHandler:nil];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    MegabonkButton *ok=ActionButton(@"Got it",[UIColor colorWithRed:.57 green:.28 blue:.12 alpha:1],nil); [ok addTarget:panel action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *actions=[[UIStackView alloc] initWithArrangedSubviews:@[guide,ok]]; actions.spacing=8; actions.alignment=UIStackViewAlignmentCenter; actions.distribution=UIStackViewDistributionFillEqually; [panel.stack addArrangedSubview:actions];
+    [self presentViewController:panel animated:!LauncherMotionReduced() completion:nil];
 }
 - (void)disableAll {
     if([self.owner disablePackages:self.gameplay]) { [self showToast:self.gameplay?@"Disabled · Restart to apply":@"All skins disabled"]; [self reloadPackages]; SelectionFeedback(); }
@@ -341,51 +618,88 @@ static NSString *CleanPlayerName(NSString *name) {
 }
 - (void)showToast:(NSString *)message {
     self.toast.text=message; self.toast.hidden=NO; NSUInteger generation=++self.toastGeneration;
-    if(!UIAccessibilityIsReduceMotionEnabled()) { self.toast.alpha=0; [UIView animateWithDuration:.16 animations:^{self.toast.alpha=1;}]; }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if(generation==self.toastGeneration) {self.toast.hidden=YES; self.toast.alpha=1;} });
+    [self.toast.layer removeAllAnimations]; self.toast.alpha=1;
+    if(!LauncherMotionReduced()) { self.toast.alpha=0; [UIView animateWithDuration:.16 animations:^{self.toast.alpha=1;}]; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if(generation!=self.toastGeneration) return;
+        if(LauncherMotionReduced()) self.toast.hidden=YES;
+        else [UIView animateWithDuration:.16 animations:^{self.toast.alpha=0;} completion:^(__unused BOOL finished){ if(generation==self.toastGeneration) { self.toast.hidden=YES; self.toast.alpha=1; } }];
+    });
 }
 @end
 
-@interface MegabonkLauncherSettings : UITableViewController<UITextFieldDelegate>
+@interface MegabonkLauncherSettings : UIViewController<UITextFieldDelegate,UITableViewDataSource,UITableViewDelegate>
+@property(nonatomic,strong) UITableView *tableView;
 @property(nonatomic,strong) UITextField *nameField;
 @property(nonatomic,strong) MegabonkToggle *submitSwitch;
+@property(nonatomic,strong) MegabonkToggle *motionSwitch;
+@property(nonatomic,strong) MegabonkToggle *hapticsSwitch;
+@property(nonatomic,copy) NSString *storageSummary;
 @property(nonatomic,weak) MegabonkSkinPicker *owner;
 @end
 @implementation MegabonkLauncherSettings
 - (instancetype)initWithOwner:(MegabonkSkinPicker *)owner {
-    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        self.owner = owner;
-        self.title = @"Settings";
-        self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    if ((self = [super init])) {
+        self.owner = owner; self.title = @"Settings"; self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     }
     return self;
 }
+- (void)loadView {
+    MegabonkLauncherBackdrop *backdrop=[[MegabonkLauncherBackdrop alloc] initWithFrame:CGRectZero];
+    [backdrop setArtTheme:@"settings" animated:NO]; self.view=backdrop;
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.tableView.backgroundColor=UIColor.clearColor;
-    MegabonkLauncherBackdrop *backdrop=[[MegabonkLauncherBackdrop alloc] initWithFrame:CGRectZero];
-    [backdrop setArtTheme:@"settings" animated:NO]; self.tableView.backgroundView=backdrop;
-    self.tableView.separatorStyle=UITableViewCellSeparatorStyleNone;
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(done)];
-    self.navigationController.navigationBar.tintColor = Accent();
+    UILabel *title=Text(@"Settings",20,UIFontWeightBold,UIColor.whiteColor); title.numberOfLines=1;
+    UIButton *done=CompactButton(@"Done"); [done.widthAnchor constraintEqualToConstant:72].active=YES;
+    [done addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside];
+    UIView *space=[[UIView alloc] init]; [title setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *header=[[UIStackView alloc] initWithArrangedSubviews:@[title,space,done]]; header.alignment=UIStackViewAlignmentCenter;
+    self.tableView=[[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];
+    self.tableView.dataSource=self; self.tableView.delegate=self; self.tableView.backgroundColor=UIColor.clearColor;
+    self.tableView.separatorStyle=UITableViewCellSeparatorStyleNone; self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
+    self.tableView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever; self.tableView.sectionHeaderTopPadding=0;
+    self.tableView.rowHeight=48; self.tableView.estimatedRowHeight=0;
+    self.tableView.sectionHeaderHeight=22; self.tableView.estimatedSectionHeaderHeight=0; self.tableView.estimatedSectionFooterHeight=32;
+    UIStackView *body=[[UIStackView alloc] initWithArrangedSubviews:@[header,self.tableView]];
+    body.translatesAutoresizingMaskIntoConstraints=NO; body.axis=UILayoutConstraintAxisVertical; body.spacing=5; [self.view addSubview:body];
+    UILayoutGuide *g=self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[[body.topAnchor constraintEqualToAnchor:g.topAnchor constant:5],[body.bottomAnchor constraintLessThanOrEqualToAnchor:g.bottomAnchor constant:-4],
+        [body.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-2],
+        [body.leadingAnchor constraintGreaterThanOrEqualToAnchor:g.leadingAnchor constant:16],[body.trailingAnchor constraintLessThanOrEqualToAnchor:g.trailingAnchor constant:-16],
+        [body.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],[body.widthAnchor constraintLessThanOrEqualToConstant:900]]];
+    NSLayoutConstraint *w=[body.widthAnchor constraintEqualToAnchor:g.widthAnchor constant:-32]; w.priority=UILayoutPriorityDefaultHigh; w.active=YES;
+    NSLayoutConstraint *bottom=[body.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-4]; bottom.priority=UILayoutPriorityDefaultHigh; bottom.active=YES;
+    [self.tableView setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisVertical];
     NSDictionary *s = [self.owner leaderboardSettings];
-    self.nameField = [[UITextField alloc] init];
-    self.nameField.text = s[@"playerName"];
+    self.nameField = [[UITextField alloc] init]; self.nameField.text = s[@"playerName"];
     self.nameField.placeholder = @"Player name (1–24 characters)";
-    self.nameField.textColor = UIColor.whiteColor;
+    self.nameField.attributedPlaceholder=[[NSAttributedString alloc] initWithString:self.nameField.placeholder attributes:@{NSForegroundColorAttributeName:Muted()}];
+    self.nameField.textColor = UIColor.whiteColor; self.nameField.font=[UIFont systemFontOfSize:15];
     self.nameField.clearButtonMode = UITextFieldViewModeWhileEditing;
     self.nameField.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.nameField.autocorrectionType = UITextAutocorrectionTypeNo;
     self.nameField.spellCheckingType = UITextSpellCheckingTypeNo;
-    self.nameField.returnKeyType = UIReturnKeyDone;
-    self.nameField.delegate = self;
+    self.nameField.returnKeyType = UIReturnKeyDone; self.nameField.delegate = self;
     [self.nameField addTarget:self action:@selector(nameChanged) forControlEvents:UIControlEventEditingChanged];
-    self.submitSwitch = [[MegabonkToggle alloc] init];
-    self.submitSwitch.accessibilityLabel=@"Submit scores automatically";
+    self.submitSwitch = [[MegabonkToggle alloc] init]; self.submitSwitch.accessibilityLabel=@"Submit scores automatically";
     self.submitSwitch.on = [s[@"enabled"] boolValue];
     [self.submitSwitch addTarget:self action:@selector(toggleChanged) forControlEvents:UIControlEventValueChanged];
+    self.motionSwitch=[[MegabonkToggle alloc] init]; self.motionSwitch.accessibilityLabel=@"Reduce launcher animations";
+    self.motionSwitch.on=[NSUserDefaults.standardUserDefaults boolForKey:LauncherMotionKey];
+    [self.motionSwitch addTarget:self action:@selector(preferenceChanged:) forControlEvents:UIControlEventValueChanged];
+    self.hapticsSwitch=[[MegabonkToggle alloc] init]; self.hapticsSwitch.accessibilityLabel=@"Launcher haptic feedback";
+    self.hapticsSwitch.on=LauncherHapticsEnabled();
+    [self.hapticsSwitch addTarget:self action:@selector(preferenceChanged:) forControlEvents:UIControlEventValueChanged];
+    self.storageSummary=[self.owner modStorageSummary];
 }
-- (void)done { [self.view endEditing:YES]; [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; CGFloat h=CGRectGetHeight(self.view.bounds)>500?56:48; if(self.tableView.rowHeight!=h) self.tableView.rowHeight=h; }
+- (void)done { [self.view endEditing:YES]; [self dismissViewControllerAnimated:!LauncherMotionReduced() completion:nil]; }
+- (void)preferenceChanged:(MegabonkToggle *)sender {
+    if(sender==self.motionSwitch) [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:LauncherMotionKey];
+    else if(sender==self.hapticsSwitch) [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:LauncherHapticsKey];
+    SelectionFeedback();
+}
 - (BOOL)textFieldShouldReturn:(UITextField *)field { [field resignFirstResponder]; return YES; }
 - (BOOL)textField:(UITextField *)field shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)value {
     NSString *result = [field.text stringByReplacingCharactersInRange:range withString:value];
@@ -396,82 +710,92 @@ static NSString *CleanPlayerName(NSString *name) {
     NSString *name = CleanPlayerName(self.nameField.text);
     if (!name.length) [self.submitSwitch setOn:NO animated:YES];
     if (![self.owner writeLeaderboardName:name enabled:self.submitSwitch.on]) {
-        [self.submitSwitch setOn:NO animated:YES];
-        [self.owner message:@"Couldn't save leaderboard settings."];
+        [self.submitSwitch setOn:NO animated:YES]; [self.owner message:@"Couldn't save leaderboard settings."];
     }
 }
 - (void)toggleChanged {
     NSString *name = CleanPlayerName(self.nameField.text);
     if (self.submitSwitch.on && !name.length) {
-        [self.submitSwitch setOn:NO animated:YES];
-        [self.owner message:@"Enter a player name before enabling score submissions."]; return;
+        [self.submitSwitch setOn:NO animated:YES]; [self.owner message:@"Enter a player name before enabling score submissions."]; return;
     }
     if (![self.owner writeLeaderboardName:name enabled:self.submitSwitch.on]) {
-        [self.submitSwitch setOn:NO animated:YES];
-        [self.owner message:@"Couldn't save leaderboard settings."];
+        [self.submitSwitch setOn:NO animated:YES]; [self.owner message:@"Couldn't save leaderboard settings."];
     }
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 4; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 6; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    return section == 0 ? 2 : section == 1 ? 3 : section == 2 ? 1 : 2;
+    if(section==0 || section==3) return 2;
+    if(section==1) return [self.owner pendingRestore]?3:2;
+    return 1;
 }
-- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
-    return @[@"Leaderboard", @"Game progress", @"Diagnostics", @"About"][section];
+- (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
+    UILabel *label=Text(@[@"Leaderboard",@"Game progress",@"Diagnostics",@"Launcher preferences",@"Storage",@"About"][section],12,UIFontWeightSemibold,Muted());
+    label.numberOfLines=1; return label;
 }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
     if (section == 0) return @"Optional community rankings. No manual score submission. Enable only if you want your player name and eligible run results shared.";
-    if (section == 1) return @"Backups contain your progression and stats only, not skins, controls or leaderboard identity. Restore applies before progress loads on the next cold launch.";
-    if(section==2) return @"Export a sanitized boot log to Files; review it before sharing with others.";
-    return @"Unofficial iOS port · Based on OpenBonk";
+    if (section == 1) return @"Backups contain progression and stats only. Restore applies on the next cold launch.";
+    if(section==2) return @"Export a sanitized boot log to Files; review it before sharing.";
+    if(section==3) return @"Launcher only. In-game settings are unchanged.";
+    if(section==5) return @"Unofficial iOS port · Based on OpenBonk";
+    return nil;
+}
+- (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section {
+    NSString *text=[self tableView:table titleForFooterInSection:section]; if(!text.length) return 4;
+    CGFloat w=MAX(200,CGRectGetWidth(table.bounds)-12);
+    CGRect r=[text boundingRectWithSize:CGSizeMake(w,CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:11]} context:nil];
+    return ceil(r.size.height)+7;
+}
+- (UIView *)tableView:(UITableView *)table viewForFooterInSection:(NSInteger)section {
+    NSString *text=[self tableView:table titleForFooterInSection:section]; return text.length?Text(text,11,UIFontWeightRegular,Muted()):nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    ModernCell(cell,[UIColor colorWithRed:.14 green:.17 blue:.19 alpha:.93]); cell.textLabel.textColor=UIColor.whiteColor;
-    if(path.section==3) { if(path.row==0) { cell.imageView.image=Glyph(@"link",Bone()); cell.textLabel.text=@"GitHub · Megabonk iOS"; cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator; }
-        else { NSDictionary *info=NSBundle.mainBundle.infoDictionary; cell.textLabel.text=[NSString stringWithFormat:@"Version %@ · Build %@",info[@"CFBundleShortVersionString"] ?: @"—",info[@"CFBundleVersion"] ?: @"—"]; cell.selectionStyle=UITableViewCellSelectionStyleNone; cell.textLabel.numberOfLines=2; }
-        return cell;
+    UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:path.section==4?UITableViewCellStyleValue1:UITableViewCellStyleDefault reuseIdentifier:nil];
+    ModernCell(cell,[UIColor colorWithRed:.14 green:.19 blue:.23 alpha:.93]); cell.textLabel.textColor=UIColor.whiteColor; cell.textLabel.font=[UIFont systemFontOfSize:14];
+    if(path.section==5) {
+        cell.imageView.image=Glyph(@"link",Bone()); cell.textLabel.text=@"GitHub / report an issue"; cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator; return cell;
+    }
+    if(path.section==4) {
+        cell.imageView.image=Glyph(@"internaldrive",Bone()); cell.textLabel.text=@"Installed mods"; cell.detailTextLabel.text=self.storageSummary; cell.detailTextLabel.font=[UIFont systemFontOfSize:13]; cell.detailTextLabel.textColor=Muted(); cell.selectionStyle=UITableViewCellSelectionStyleNone; return cell;
+    }
+    if(path.section==3) {
+        cell.imageView.image=Glyph(path.row==0?@"sparkles":@"waveform.path",Bone());
+        cell.textLabel.text=path.row==0?@"Reduce animations":@"Launcher haptic feedback";
+        cell.accessoryView=path.row==0?self.motionSwitch:self.hapticsSwitch; cell.selectionStyle=UITableViewCellSelectionStyleNone; return cell;
     }
     if (path.section == 0 && path.row == 0) {
-        [self.nameField removeFromSuperview];
-        self.nameField.translatesAutoresizingMaskIntoConstraints = NO;
-        [cell.contentView addSubview:self.nameField];
-        UILayoutGuide *g = cell.contentView.layoutMarginsGuide;
-        [NSLayoutConstraint activateConstraints:@[[self.nameField.leadingAnchor constraintEqualToAnchor:g.leadingAnchor],
-            [self.nameField.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
-            [self.nameField.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor],
-            [self.nameField.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor]]];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        return cell;
+        [self.nameField removeFromSuperview]; self.nameField.translatesAutoresizingMaskIntoConstraints = NO;
+        UIImageView *icon=[[UIImageView alloc] initWithImage:Glyph(@"person",Bone())]; icon.translatesAutoresizingMaskIntoConstraints=NO; icon.contentMode=UIViewContentModeScaleAspectFit;
+        [cell.contentView addSubview:icon]; [cell.contentView addSubview:self.nameField];
+        UILayoutGuide *g=cell.contentView.layoutMarginsGuide;
+        [NSLayoutConstraint activateConstraints:@[[icon.leadingAnchor constraintEqualToAnchor:g.leadingAnchor],[icon.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],[icon.widthAnchor constraintEqualToConstant:26],[icon.heightAnchor constraintEqualToConstant:26],
+            [self.nameField.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:10],[self.nameField.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
+            [self.nameField.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:3],[self.nameField.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-3]]];
+        cell.selectionStyle=UITableViewCellSelectionStyleNone; return cell;
     }
     if (path.section == 0) {
-        cell.imageView.image=Glyph(@"trophy",Accent()); cell.textLabel.text=@"Submit scores automatically";
-        cell.accessoryView = self.submitSwitch;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        return cell;
+        cell.imageView.image=Glyph(@"trophy",Accent()); cell.textLabel.text=@"Submit scores automatically"; cell.accessoryView=self.submitSwitch; cell.selectionStyle=UITableViewCellSelectionStyleNone; return cell;
     }
-    if (path.section == 1 && path.row == 2 && ![self.owner pendingRestore]) {
-        cell.textLabel.text = @"No restore pending"; cell.textLabel.textColor = Muted();
-        cell.selectionStyle = UITableViewCellSelectionStyleNone; return cell;
-    }
-    NSArray *titles = path.section == 1 ? @[@"Export progress backup", @"Restore progress backup", @"Cancel pending restore"] : @[@"Export sanitized boot log"];
-    cell.textLabel.text = titles[path.row];
-    cell.imageView.image=Glyph(path.section==2?@"doc.text":path.row==0?@"arrow.up.doc":path.row==1?@"arrow.down.doc":@"xmark.circle",Bone());
-    cell.textLabel.numberOfLines = 2;
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    return cell;
+    NSArray *titles=path.section==1?@[@"Export progress backup",@"Restore progress backup",@"Cancel pending restore"]:@[@"Export sanitized boot log"];
+    cell.textLabel.text=titles[path.row]; cell.imageView.image=Glyph(path.section==2?@"doc.text":path.row==0?@"arrow.up.doc":path.row==1?@"arrow.down.doc":@"xmark.circle",Bone());
+    cell.textLabel.numberOfLines=2; cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator; return cell;
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
-    [table deselectRowAtIndexPath:path animated:YES];
-    [self.view endEditing:YES];
+    [table deselectRowAtIndexPath:path animated:!LauncherMotionReduced()]; [self.view endEditing:YES];
     if (path.section == 1 && path.row == 0) [self.owner backupProgress];
     if (path.section == 1 && path.row == 1) [self.owner pickRestore];
-    if (path.section == 1 && path.row == 2 && [self.owner pendingRestore]) {
-        [self.owner cancelRestore]; [table reloadData];
-    }
+    if (path.section == 1 && path.row == 2 && [self.owner pendingRestore]) { [self.owner cancelRestore]; [table reloadData]; }
     if (path.section == 2) [self.owner exportLogs];
-    if(path.section==3 && path.row==0) {
-        NSURL *url=[NSURL URLWithString:@"https://github.com/alfaizusman/megabonk-ios"];
-        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+    if(path.section==5) {
+        UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Megabonk iOS" message:nil preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"GitHub repository" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
+            [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://github.com/alfaizusman/megabonk-ios"] options:@{} completionHandler:nil];
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Report an issue" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
+            [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://github.com/alfaizusman/megabonk-ios/issues"] options:@{} completionHandler:nil];
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:alert animated:!LauncherMotionReduced() completion:nil];
     }
 }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.tableView reloadData]; }
@@ -506,17 +830,17 @@ static NSString *CleanPlayerName(NSString *name) {
 - (void)buttonFeedback { SelectionFeedback(); }
 - (void)closeLauncher {
     if([self pendingRestore] || [self vanillaPending] || self.gameplayChanged) { [self message:@"Fully close and reopen the app to apply pending changes before playing."]; return; }
-    self.played=YES; [self show:NO];
+    self.played=YES; [self show:NO]; [ArtworkCache() removeAllObjects];
 }
 - (void)show:(BOOL)visible {
     if(!visible) { [self.overlay removeFromSuperview]; self.overlay=nil; self.statusLabel=nil; self.restoreLabel=nil; self.button=nil; self.playButton=nil; self.vanillaButton=nil; return; }
     UIViewController *root=[self root]; if(self.played || !root || self.overlay.superview) return;
-    MegabonkLauncherBackdrop *cover=[[MegabonkLauncherBackdrop alloc] initWithFrame:CGRectZero]; cover.translatesAutoresizingMaskIntoConstraints=NO;
+    MegabonkLauncherBackdrop *cover=[[MegabonkLauncherBackdrop alloc] initWithFrame:CGRectZero]; [cover setArtTheme:@"home" animated:NO]; cover.translatesAutoresizingMaskIntoConstraints=NO;
     cover.userInteractionEnabled=YES; cover.overrideUserInterfaceStyle=UIUserInterfaceStyleDark; [root.view addSubview:cover];
     [NSLayoutConstraint activateConstraints:@[[cover.leadingAnchor constraintEqualToAnchor:root.view.leadingAnchor],[cover.trailingAnchor constraintEqualToAnchor:root.view.trailingAnchor],[cover.topAnchor constraintEqualToAnchor:root.view.topAnchor],[cover.bottomAnchor constraintEqualToAnchor:root.view.bottomAnchor]]];
     UILayoutGuide *g=cover.safeAreaLayoutGuide;
     UILabel *eyebrow=Text(@"UNOFFICIAL iOS PORT",12,UIFontWeightBold,UIColor.whiteColor); eyebrow.translatesAutoresizingMaskIntoConstraints=NO; eyebrow.backgroundColor=[Ink() colorWithAlphaComponent:.88]; eyebrow.layer.cornerRadius=5; eyebrow.clipsToBounds=YES; eyebrow.textAlignment=NSTextAlignmentCenter; [cover addSubview:eyebrow];
-    [NSLayoutConstraint activateConstraints:@[[eyebrow.topAnchor constraintEqualToAnchor:g.topAnchor constant:16],[eyebrow.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:21],[eyebrow.widthAnchor constraintGreaterThanOrEqualToConstant:160],[eyebrow.heightAnchor constraintEqualToConstant:25]]];
+    [NSLayoutConstraint activateConstraints:@[[eyebrow.topAnchor constraintEqualToAnchor:g.topAnchor constant:16],[eyebrow.widthAnchor constraintGreaterThanOrEqualToConstant:160],[eyebrow.heightAnchor constraintEqualToConstant:25]]];
     UILabel *title=Text(@"MEGABONK",40,UIFontWeightBlack,UIColor.whiteColor); title.translatesAutoresizingMaskIntoConstraints=NO; title.textAlignment=NSTextAlignmentCenter; title.adjustsFontSizeToFitWidth=YES; title.minimumScaleFactor=.5; title.numberOfLines=1; title.hidden=cover.art.image!=nil;
     [cover addSubview:title]; [NSLayoutConstraint activateConstraints:@[[title.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],[title.centerYAnchor constraintEqualToAnchor:g.centerYAnchor constant:-45],[title.widthAnchor constraintLessThanOrEqualToAnchor:g.widthAnchor constant:-40]]];
     UIButton *play=[self launcherButton:@"Play" color:[UIColor colorWithRed:.57 green:.28 blue:.12 alpha:1] action:@selector(closeLauncher)];
@@ -526,9 +850,13 @@ static NSString *CleanPlayerName(NSString *name) {
     UILabel *status=Text(@"",12,UIFontWeightMedium,UIColor.whiteColor);
     UILabel *restore=Text(@"",12,UIFontWeightMedium,Accent());
     UIButton *vanilla=[UIButton buttonWithType:UIButtonTypeSystem]; [vanilla setTitle:@"Play without mods ›" forState:UIControlStateNormal]; [vanilla setTitleColor:Accent() forState:UIControlStateNormal]; vanilla.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]; [vanilla addTarget:self action:@selector(requestVanilla) forControlEvents:UIControlEventTouchUpInside]; [vanilla.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES; [vanilla setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *info=[[UIStackView alloc] initWithArrangedSubviews:@[status,vanilla]]; info.alignment=UIStackViewAlignmentCenter; info.spacing=8;
+    UIView *spacer=[[UIView alloc] init];
+    [spacer setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [status setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *info=[[UIStackView alloc] initWithArrangedSubviews:@[status,spacer,vanilla]]; info.alignment=UIStackViewAlignmentCenter; info.spacing=8;
     UIStackView *content=[[UIStackView alloc] initWithArrangedSubviews:@[restore,actions,info]]; content.axis=UILayoutConstraintAxisVertical; content.spacing=4; content.translatesAutoresizingMaskIntoConstraints=NO;
-    [cover addSubview:content]; [NSLayoutConstraint activateConstraints:@[[content.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-10],[content.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:24],[content.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-24],[content.topAnchor constraintGreaterThanOrEqualToAnchor:eyebrow.bottomAnchor constant:8]]];
+    [cover addSubview:content]; [NSLayoutConstraint activateConstraints:@[[content.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-10],[content.leadingAnchor constraintGreaterThanOrEqualToAnchor:g.leadingAnchor constant:20],[content.trailingAnchor constraintLessThanOrEqualToAnchor:g.trailingAnchor constant:-20],[content.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],[eyebrow.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],[content.widthAnchor constraintLessThanOrEqualToConstant:900],[content.topAnchor constraintGreaterThanOrEqualToAnchor:eyebrow.bottomAnchor constant:8]]];
+    NSLayoutConstraint *width=[content.widthAnchor constraintEqualToAnchor:g.widthAnchor constant:-40]; width.priority=UILayoutPriorityDefaultHigh; width.active=YES;
     self.overlay=cover; self.button=mods; self.playButton=play; self.statusLabel=status; self.restoreLabel=restore; self.vanillaButton=vanilla; [self updateStatus];
 }
 
@@ -564,7 +892,7 @@ static NSString *CleanPlayerName(NSString *name) {
     MegabonkLauncherSettings *vc = [[MegabonkLauncherSettings alloc] initWithOwner:self];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     NativeNavigation(nav); nav.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
-    [host presentViewController:nav animated:YES completion:nil];
+    [host presentViewController:nav animated:!LauncherMotionReduced() completion:nil];
 }
 - (NSURL *)modsFolder:(NSError **)error {
     NSURL *docs = [self documents];
@@ -641,22 +969,87 @@ static NSString *CleanPlayerName(NSString *name) {
        !regular.boolValue || symlink.boolValue || ![url.URLByResolvingSymlinksInPath.path isEqualToString:url.path]) return nil;
     return url;
 }
+- (NSString *)packageMetadataKey:(NSString *)name gameplay:(BOOL)gameplay {
+    return [NSString stringWithFormat:@"%@/%@",gameplay?@"gameplay":@"skin",name];
+}
+- (NSURL *)packageMetadataURL {
+    return [[self settingsFolder] URLByAppendingPathComponent:@"launcher-mod-labels.json"];
+}
+- (NSMutableDictionary *)packageMetadata {
+    NSData *data=[self boundedData:[self packageMetadataURL] max:1024*1024];
+    id object=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
+    return [object isKindOfClass:NSDictionary.class]?[object mutableCopy]:[NSMutableDictionary dictionary];
+}
+- (BOOL)writePackageMetadata:(NSDictionary *)meta {
+    NSURL *url=[self packageMetadataURL];
+    if(!url || ![NSJSONSerialization isValidJSONObject:meta]) return NO;
+    NSData *data=[NSJSONSerialization dataWithJSONObject:meta options:0 error:NULL];
+    return data.length>0 && data.length<=1024*1024 && [data writeToURL:url options:NSDataWritingAtomic error:NULL];
+}
+- (NSString *)originalPackageName:(NSString *)name {
+    if(name.length>9 && [name characterAtIndex:8]=='-') {
+        NSString *prefix=[name substringToIndex:8];
+        NSCharacterSet *hex=[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"];
+        if([prefix rangeOfCharacterFromSet:hex.invertedSet].location==NSNotFound) return [name substringFromIndex:9];
+    }
+    return name;
+}
+- (BOOL)savePackageDetails:(NSString *)name gameplay:(BOOL)gameplay title:(NSString *)title note:(NSString *)note {
+    if(![self packageURL:name gameplay:gameplay] || title.length>72 || note.length>240) return NO;
+    NSString *key=[self packageMetadataKey:name gameplay:gameplay];
+    NSMutableDictionary *meta=[self packageMetadata]; id existing=meta[key];
+    NSMutableDictionary *entry=[existing isKindOfClass:NSDictionary.class]?[existing mutableCopy]:[NSMutableDictionary dictionary];
+    entry[@"title"]=CleanLabel(title,72); entry[@"note"]=CleanLabel(note,240);
+    meta[key]=entry; return [self writePackageMetadata:meta];
+}
+- (void)recordPackageImport:(NSString *)name gameplay:(BOOL)gameplay {
+    NSMutableDictionary *meta=[self packageMetadata]; NSString *key=[self packageMetadataKey:name gameplay:gameplay];
+    meta[key]=@{@"imported":@([NSDate date].timeIntervalSince1970)}; [self writePackageMetadata:meta];
+}
+- (void)removePackageDetails:(NSString *)name gameplay:(BOOL)gameplay {
+    NSMutableDictionary *meta=[self packageMetadata]; [meta removeObjectForKey:[self packageMetadataKey:name gameplay:gameplay]];
+    [self writePackageMetadata:meta];
+}
 - (NSArray<NSDictionary *> *)packages:(BOOL)gameplay {
     NSURL *folder=[self packageFolder:gameplay]; NSArray *enabled=[self selectedNames:folder file:[self packageList:gameplay]];
-    NSArray<NSURL *> *entries=folder?[[NSFileManager defaultManager] contentsOfDirectoryAtURL:folder includingPropertiesForKeys:@[NSURLFileSizeKey] options:NSDirectoryEnumerationSkipsHiddenFiles error:NULL]:nil;
-    NSMutableArray<NSDictionary *> *results=[NSMutableArray array];
+    NSArray *keys=@[NSURLFileSizeKey,NSURLCreationDateKey,NSURLContentModificationDateKey];
+    NSArray<NSURL *> *entries=folder?[[NSFileManager defaultManager] contentsOfDirectoryAtURL:folder includingPropertiesForKeys:keys options:NSDirectoryEnumerationSkipsHiddenFiles error:NULL]:nil;
+    NSDictionary *meta=[self packageMetadata]; NSMutableArray<NSDictionary *> *results=[NSMutableArray array];
     for(NSURL *entry in entries) {
         NSString *name=entry.lastPathComponent; NSURL *url=[self packageURL:name gameplay:gameplay]; if(!url) continue;
         NSNumber *size=nil; if(![url getResourceValue:&size forKey:NSURLFileSizeKey error:NULL] || !size) continue;
-        NSString *title=name.stringByDeletingPathExtension;
-        if(title.length>9 && [title characterAtIndex:8]=='-') {
-            NSString *prefix=[title substringToIndex:8]; NSCharacterSet *hex=[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"];
-            if([prefix rangeOfCharacterFromSet:hex.invertedSet].location==NSNotFound) title=[title substringFromIndex:9];
-        }
-        [results addObject:@{@"name":name,@"title":title,@"enabled":@([enabled containsObject:name]),@"size":[NSByteCountFormatter stringFromByteCount:size.longLongValue countStyle:NSByteCountFormatterCountStyleFile]}];
+        NSString *original=[self originalPackageName:name]; NSString *fallback=original.stringByDeletingPathExtension;
+        // Keep the stored filename exact; clean only the display title.
+        if(fallback.length>3 && [fallback.lowercaseString hasSuffix:@"-ios"]) fallback=[fallback substringToIndex:fallback.length-4];
+        if(fallback.length>3 && [fallback characterAtIndex:2]=='-' &&
+           [[fallback substringToIndex:2] rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location==NSNotFound) fallback=[fallback substringFromIndex:3];
+        NSString *clean=[fallback stringByReplacingOccurrencesOfString:@"_" withString:@" "];
+        id raw=meta[[self packageMetadataKey:name gameplay:gameplay]];
+        NSDictionary *details=[raw isKindOfClass:NSDictionary.class]?raw:@{};
+        NSString *title=CleanLabel(details[@"title"],72), *note=CleanLabel(details[@"note"],240);
+        NSDate *date=nil; id imported=details[@"imported"]; BOOL known=[imported isKindOfClass:NSNumber.class] && [imported doubleValue]>0 && [imported doubleValue]<4102444800.0;
+        if(known) date=[NSDate dateWithTimeIntervalSince1970:[imported doubleValue]];
+        else if(![entry getResourceValue:&date forKey:NSURLCreationDateKey error:NULL] || !date)
+            [entry getResourceValue:&date forKey:NSURLContentModificationDateKey error:NULL];
+        [results addObject:@{@"name":name,@"title":title.length?title:clean,@"customTitle":title,@"note":note,@"original":original,
+          @"enabled":@([enabled containsObject:name]),@"bytes":size,@"size":[NSByteCountFormatter stringFromByteCount:size.longLongValue countStyle:NSByteCountFormatterCountStyleFile],
+          @"date":date?:[NSDate dateWithTimeIntervalSince1970:0],@"dateKnown":@(known)}];
     }
-    [results sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b) { return [a[@"title"] localizedStandardCompare:b[@"title"]]; }];
     return results;
+}
+- (NSString *)modStorageSummary {
+    unsigned long long bytes=0; NSUInteger count=0;
+    for(NSNumber *mode in @[@NO,@YES]) {
+        BOOL gameplay=mode.boolValue; NSURL *folder=[self packageFolder:gameplay];
+        NSArray<NSURL *> *entries=folder?[[NSFileManager defaultManager] contentsOfDirectoryAtURL:folder includingPropertiesForKeys:@[NSURLFileSizeKey] options:NSDirectoryEnumerationSkipsHiddenFiles error:NULL]:nil;
+        for(NSURL *entry in entries) {
+            NSURL *url=[self packageURL:entry.lastPathComponent gameplay:gameplay]; if(!url) continue;
+            NSNumber *size=nil; if(![url getResourceValue:&size forKey:NSURLFileSizeKey error:NULL] || !size) continue;
+            count++; unsigned long long n=size.unsignedLongLongValue;
+            if(ULLONG_MAX-bytes>=n) bytes+=n;
+        }
+    }
+    return [NSString stringWithFormat:@"%lu ZIPs · %@",(unsigned long)count,[NSByteCountFormatter stringFromByteCount:(long long)MIN(bytes,(unsigned long long)LLONG_MAX) countStyle:NSByteCountFormatterCountStyleFile]];
 }
 - (BOOL)setPackage:(NSString *)name gameplay:(BOOL)gameplay enabled:(BOOL)enabled {
     if(![self packageURL:name gameplay:gameplay]) return NO;
@@ -681,6 +1074,7 @@ static NSString *CleanPlayerName(NSString *name) {
     // Persist the disabled state before removing the exact regular imported ZIP.
     if(![self setPackage:name gameplay:gameplay enabled:NO]) return NO;
     BOOL removed=[[NSFileManager defaultManager] removeItemAtURL:url error:NULL];
+    if(removed) [self removePackageDetails:name gameplay:gameplay];
     [self updateStatus]; return removed;
 }
 - (void)pickMod:(BOOL)gameplay {
@@ -693,7 +1087,7 @@ static NSString *CleanPlayerName(NSString *name) {
     UIViewController *host=[self top]; if(!host || host.presentedViewController || self.played) return;
     MegabonkModsController *mods=[[MegabonkModsController alloc] initWithOwner:self gameplay:gameplay]; self.manager=mods;
     UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:mods]; NativeNavigation(nav);
-    nav.modalTransitionStyle=UIModalTransitionStyleCrossDissolve; [host presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+    nav.modalTransitionStyle=UIModalTransitionStyleCrossDissolve; [host presentViewController:nav animated:!LauncherMotionReduced() completion:nil];
 }
 - (void)openGameplayMods { [self openMods:YES]; }
 - (void)openMenu { [self openMods:NO]; }
@@ -750,6 +1144,22 @@ static NSString *CleanPlayerName(NSString *name) {
     picker.delegate = self;
     [host presentViewController:picker animated:YES completion:nil];
 }
+- (void)exportPackage:(NSString *)name gameplay:(BOOL)gameplay {
+    UIViewController *host=[self top]; NSURL *source=[self packageURL:name gameplay:gameplay];
+    if(!host || host.isBeingDismissed || !source || self.pickerPurpose!=PickerNone) { [self message:@"Installed ZIP is unavailable."]; return; }
+    NSURL *folder=[[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
+        URLByAppendingPathComponent:[@"megabonk-export-" stringByAppendingString:NSUUID.UUID.UUIDString] isDirectory:YES];
+    NSString *original=[self originalPackageName:name]; if(!SafeLeaf(original)) original=name;
+    NSURL *destination=[folder URLByAppendingPathComponent:original];
+    if(![[NSFileManager defaultManager] createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL] ||
+       ![[NSFileManager defaultManager] copyItemAtURL:source toURL:destination error:NULL]) {
+        [[NSFileManager defaultManager] removeItemAtURL:folder error:NULL]; [self message:@"Couldn't copy installed ZIP for export."]; return;
+    }
+    self.exportFolder=folder; self.pickerPurpose=PickerExport;
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForExportingURLs:@[destination] asCopy:YES];
+    picker.delegate=self; [host presentViewController:picker animated:!LauncherMotionReduced() completion:nil];
+}
+
 - (void)backupProgress {
     if ([self pendingRestore]) { [self message:@"Cancel or apply the pending restore before exporting."]; return; }
     NSData *profileData = [self boundedData:[[self settingsFolder] URLByAppendingPathComponent:@"active-profile.json"] max:2048];
@@ -910,6 +1320,7 @@ static NSString *CleanPlayerName(NSString *name) {
     NSURL *dest = [mods URLByAppendingPathComponent:name];
     BOOL copied = mods && [[NSFileManager defaultManager] copyItemAtURL:url toURL:dest error:&error];
     if (scoped) [url stopAccessingSecurityScopedResource];
+    if(copied) [self recordPackageImport:name gameplay:purpose==PickerGameplay];
     if (purpose == PickerGameplay) {
         if(copied) { [self.manager reloadPackages]; [self.manager showToast:@"Import complete · Ready to enable"]; SelectionFeedback(); }
         else [self message:@"Could not import package."];

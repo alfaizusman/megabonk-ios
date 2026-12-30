@@ -62,7 +62,7 @@ Keep the repository private, do not publish or redistribute the IPA, and delete 
 
 Copy [skin-converter.yml](../.github/workflows/skin-converter.yml) into your personal repository. Run **Convert Mod for iOS** on main with the original authorized ZIP URL in `skin_zip_url` (visible in run metadata); only your existing Unity credentials are needed as secrets, not the game ZIP. Full content adaptation is the experimental default; check `skin_only` for visual-only packages. Download `Converted-iOS-mods` and import the individual converted ZIPs under Mods → Skins or Gameplay. Gameplay changes require a restart. See the [mod guide](../tools/ios-features/mod-expansion/README.md) for limits and tested examples.
 
-The startup launcher uses its available title artwork or safe gradient by default. Supply your own authorized four-image artwork ZIP through the optional secret to customize the backgrounds. Never commit third-party artwork or assets to public Git history.
+The redesigned launcher uses its available title artwork or safe gradient by default, caches bounded artwork, and adapts its borderless layout to the device's safe area. Supply your own authorized four-image artwork ZIP through the optional secret to customize the backgrounds. Never commit third-party artwork or assets to public Git history.
 
 ## Optional community leaderboard
 

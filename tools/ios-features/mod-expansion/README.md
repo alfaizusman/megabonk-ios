@@ -26,6 +26,8 @@ remains optional and experimental.
 
 ## Launcher and testing
 
+The redesigned launcher has a borderless, safe-area-aware layout with cached artwork and compact mod rows. Tap a mod to edit its display name or short note, inspect its original ZIP, or export a copy. Search by display name or note, filter enabled/disabled packages, and sort by name, newest or size. Labels and notes are stored separately from the original ZIPs. Launcher Settings includes reduced animations, haptic feedback and mod storage usage. These launcher changes do not alter the mod runtime or game saves.
+
 Tap **Mods → Skins** to select skins. Tap **Gameplay** to import OpenBonk Lua or
 API 3 packages from Files (imported disabled). Enable individual packages
 (maximum four) and completely close/reopen the app to apply. Disable all to

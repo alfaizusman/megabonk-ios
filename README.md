@@ -53,7 +53,7 @@ This is a meaningful development milestone, not a claim that every level, charac
 | Windows-to-iOS mod converter | ✅ Skin and experimental content conversions verified |
 | Save backup / restore and sanitized logs | ✅ Verified on iPhone |
 | Community leaderboard | ✅ Verified on iPhone; opt-in |
-| Multi-mod library, individual toggles and deletion | ✅ Implemented; launcher layout polish ongoing |
+| Multi-mod library, individual toggles and deletion | ✅ Device-tested (redesigned launcher and mod library) |
 | Experimental custom characters, weapons and bounded Lua | ✅ Selected packages verified on iPhone |
 | Custom projectile visuals and jump animation | ✅ God of Death and Miku verified on iPhone |
 | Additional maps and boss encounters | 🔬 Testing pending |
@@ -68,6 +68,8 @@ Haptic feedback has been verified on an iPhone. Controller support uses a fixed 
 ### Mod support
 
 The native startup launcher includes **Play**, **Mods** and **Settings**. Import converted ZIPs via Files, search the installed library, enable or disable individual packages, or delete imported copies. Up to three skins (one per character) and four gameplay packages can be enabled. **Play without mods** stages a clean session on the next restart without deleting selections. Skins remain separate from the game. Gameplay packages apply after a full restart and are not eligible for community leaderboard scores.
+
+The redesigned launcher has a borderless, safe-area-aware layout with cached artwork and compact mod rows. Tap a mod to edit its display name or short note, inspect its original ZIP, or export a copy. Search by display name or note, filter enabled/disabled packages, and sort by name, newest or size. Labels and notes are stored separately from the original ZIPs. Launcher Settings includes reduced animations, haptic feedback and mod storage usage. These launcher changes do not alter the mod runtime or game saves.
 
 The [Convert Mod for iOS workflow](.github/workflows/skin-converter.yml) runs on Linux and defaults to experimental full-content conversion. Enable **Skin only** for visual replacements. It supports compatible Windows CustomCharacterCreator packages, selected iOS-ready OpenBonk content formats and bounded Lua hooks; no new IPA is required to import compatible converted ZIPs into the current runtime.
 
@@ -263,7 +265,8 @@ One known nonfatal controller settings warning remains. Further verification is 
 - [x] Add experimental Lua, independent character and weapon support.
 - [x] Verify selected native projectile visuals and jump animation.
 - [x] Add save backup/restore, logs and optional community leaderboard.
-- [ ] Refine launcher safe-area layout and broaden mod compatibility.
+- [x] Refine launcher safe-area layout and add mod library organization.
+- [ ] Broaden mod compatibility and device coverage.
 - [ ] Improve platform-specific polish and documentation.
 
 ## Reporting issues

@@ -10,7 +10,7 @@ class Tests(unittest.TestCase):
         for token in ('PickerGameplay','enabled.txt','active.txt','ModPackages','Fully close and reopen','skinSelectionGeneration++','names.count >= 3','current.count>=(gameplay?4:3)','seekToEndReturningOffset:'):
             self.assertIn(token,text)
         self.assertNotIn('@try',text)
-        for token in ('MegabonkModsController','Search installed mods','MegabonkToggle','SelectionFeedback','setArtTheme','TransitionCrossDissolve','UIBackgroundConfiguration','deletePackage:','packageURL:','SafeLeaf(name)','Play without mods','vanilla-next.txt','vanilla-active.txt','github.com/alfaizusman/megabonk-ios','Data/Raw/MegabonkLauncher','CFBundleVersion','self.gameplayChanged'):
+        for token in ('MegabonkModsController','Search name or note','MegabonkToggle','SelectionFeedback','setArtTheme','TransitionCrossDissolve','UIBackgroundConfiguration','deletePackage:','packageURL:','SafeLeaf(name)','Play without mods','vanilla-next.txt','vanilla-active.txt','github.com/alfaizusman/megabonk-ios','Data/Raw/MegabonkLauncher','self.gameplayChanged'):
             self.assertIn(token,text)
         self.assertNotIn('shown++ >= 12',text)
         self.assertNotIn('UIAlertControllerStyleActionSheet',text)
@@ -18,6 +18,69 @@ class Tests(unittest.TestCase):
         b=text.index('- (void)pickMod:',a)
         delete=text[a:b]
         self.assertLess(delete.index('setPackage:name gameplay:gameplay enabled:NO'),delete.index('removeItemAtURL:url'))
+    def test_borderless_launcher_artwork(self):
+        text=(HERE/'IosSkinPicker.mm').read_text()
+        backdrop=text.split('@interface MegabonkLauncherBackdrop',1)[1].split('@interface MegabonkButton',1)[0]
+        self.assertNotIn('frameLayer',backdrop)
+        self.assertNotIn('corners',backdrop)
+        self.assertIn('self.safeAreaInsets.left',backdrop)
+        self.assertIn('self.art.frame=self.bounds; self.shade.frame=self.bounds;',backdrop)
+        self.assertIn('UIViewContentModeScaleAspectFit',backdrop)
+        self.assertIn('self.artFill',backdrop)
+        self.assertIn('cover.safeAreaLayoutGuide',text)
+        self.assertIn('self.view.safeAreaLayoutGuide',text)
+        self.assertIn('self.outline.strokeColor',text)
+    def test_launcher_metadata_isolation(self):
+        source=(HERE/'IosSkinPicker.mm').read_text()
+        metadata=source.split('- (NSURL *)packageMetadataURL {',1)[1].split('- (BOOL)setPackage:(NSString *)name gameplay:(BOOL)gameplay enabled:(BOOL)enabled {',1)[0]
+        self.assertIn('launcher-mod-labels.json',metadata)
+        self.assertIn('data.length<=1024*1024',metadata)
+        self.assertIn('NSDataWritingAtomic',metadata)
+        save=metadata.split('- (BOOL)savePackageDetails:',1)[1].split('- (void)recordPackageImport:',1)[0]
+        self.assertIn('packageURL:name gameplay:gameplay',save)
+        self.assertIn('title.length>72 || note.length>240',save)
+        for forbidden in ('writeNames:', 'removeItemAtURL:', 'setPackage:', 'moveItemAtURL:', 'skinSelectionGeneration', 'gameplayChanged'):
+            self.assertNotIn(forbidden,save)
+        self.assertIn('title.length?title:clean',metadata)
+        self.assertIn('@"original":original',metadata)
+        storage=metadata.split('- (NSString *)modStorageSummary',1)[1]
+        self.assertNotIn('selectedNames:',storage)
+        self.assertNotIn('packages:',storage)
+    def test_launcher_filter_reuse_and_toast(self):
+        source=(HERE/'IosSkinPicker.mm').read_text()
+        controller=source.split('@implementation MegabonkModsController',1)[1].split('@interface MegabonkLauncherSettings',1)[0]
+        self.assertIn('registerClass:MegabonkModCell.class',controller)
+        self.assertIn('dequeueReusableCellWithIdentifier:',controller)
+        self.assertIn('representedName',controller)
+        self.assertIn('- (void)searchChanged { [self applyListFilter]; }',controller)
+        filtering=controller.split('- (void)applyListFilter {',1)[1].split('- (NSInteger)tableView:',1)[0]
+        self.assertIn('self.allRows',filtering)
+        self.assertIn('row[@"note"] localizedCaseInsensitiveContainsString:q',filtering)
+        self.assertNotIn('packages:',filtering)
+        toggle=controller.split('- (void)toggleMod:',1)[1].split('- (void)deleteMod:',1)[0]
+        self.assertIn('self.filterMode) [self applyListFilter]',toggle)
+        self.assertNotIn('reloadPackages',toggle)
+        self.assertIn('[sender setOn:[row[@"enabled"] boolValue] animated:YES]',toggle)
+        self.assertNotIn('foot,self.toast',controller)
+        self.assertIn('[self.view addSubview:self.toast]',controller)
+        self.assertIn('self.toast.userInteractionEnabled=NO',controller)
+    def test_launcher_preferences_and_export(self):
+        source=(HERE/'IosSkinPicker.mm').read_text()
+        self.assertIn('LauncherMotionKey',source)
+        self.assertIn('LauncherHapticsKey',source)
+        self.assertIn('if(LauncherHapticsEnabled())',source)
+        self.assertIn('ArtworkCache() removeAllObjects',source)
+        self.assertIn('self.tableView.rowHeight=48',source)
+        self.assertIn('self.view.keyboardLayoutGuide',source)
+        self.assertIn('GitHub / report an issue',source)
+        self.assertNotIn('CFBundleVersion',source)
+        self.assertNotIn('UnityPause',source)
+        export=source.split('- (void)exportPackage:(NSString *)name gameplay:(BOOL)gameplay {',1)[1].split('- (void)backupProgress {',1)[0]
+        self.assertIn('packageURL:name gameplay:gameplay',export)
+        self.assertIn('copyItemAtURL:source toURL:destination',export)
+        self.assertIn('initForExportingURLs:@[destination] asCopy:YES',export)
+        self.assertNotIn('removeItemAtURL:source',export)
+        self.assertNotIn('dataWithContentsOfURL:',export)
     def test_launcher_artwork(self):
         import base64, io, zipfile
         from launcher_artwork import parse_zip, jpeg_size, NAMES, install_artwork
