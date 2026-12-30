@@ -1,0 +1,113 @@
+import hashlib,json,pathlib,tempfile,unittest,zipfile
+from unittest.mock import patch, Mock
+from types import SimpleNamespace
+from content_converter import (add_clips_to_plan, already_native, base_stats, convert, install_adapter,
+    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale)
+
+class ContentTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.root=pathlib.Path(self.tmp.name)
+    def tearDown(self):self.tmp.cleanup()
+    def test_stats(self):
+        self.assertEqual(base_stats({"statModifiers":[{"stat":25,"modifyType":0,"modification":.2}]}),
+                         [{"stat":"MoveSpeedMultiplier","mode":"Addition","amount":.2}])
+        for i,m,v in [(13,2,1),(999,1,2),(25,1,-1),(25,0,-2),(25,2,True)]:
+            with self.assertRaises(ValueError):base_stats({"statModifiers":[{"stat":i,"modifyType":m,"modification":v}]})
+    def test_authored_uniform_root_scale(self):
+        transform=Mock();transform.type.name="Transform"
+        transform.read.return_value=SimpleNamespace(m_LocalScale=SimpleNamespace(x=2.3,y=2.3,z=2.3))
+        root=Mock();root.read.return_value=SimpleNamespace(m_Component=[SimpleNamespace(component=SimpleNamespace(deref=lambda:transform))])
+        with patch("content_converter.container_asset",return_value=root):
+            self.assertEqual(authored_model_scale(None,{"prefabPath":"model.prefab"}),2.3)
+            transform.read.return_value.m_LocalScale.y=1.0
+            with self.assertRaises(ValueError):authored_model_scale(None,{"prefabPath":"model.prefab"})
+    def test_exact_clip_names(self):
+        a=self.root/"Assets/AnimationClip";a.mkdir(parents=True)
+        (a/"not-the-name.anim").write_text("%YAML 1.1\nAnimationClip:\n  m_Name: NEW IDLE FR\n")
+        (a/"run.anim").write_text("%YAML 1.1\nAnimationClip:\n  m_Name: run\n")
+        plan={"paths":["Assets/prefab.prefab"],"addresses":["assets/prefab.prefab"]}
+        self.assertEqual(add_clips_to_plan(self.root,plan,{}),plan)
+        add_clips_to_plan(self.root,plan,{"iosContentClips":["NEW IDLE FR","run"]})
+        self.assertEqual(plan["paths"][-2:],["Assets/AnimationClip/not-the-name.anim","Assets/AnimationClip/run.anim"])
+        self.assertEqual(plan["addresses"][-2:],["assets/ios-content-animation/00.anim","assets/ios-content-animation/01.anim"])
+        (a/"another.anim").write_text("AnimationClip:\n  m_Name: run\n")
+        with self.assertRaises(ValueError):add_clips_to_plan(self.root,plan,{"iosContentClips":["run"]})
+    def test_ready_lua_without_unity(self):
+        source=self.root/"speed.zip"
+        with zipfile.ZipFile(source,"w") as z:
+            z.writestr("manifest.json",json.dumps({"id":"speed","api":1,"hook":"move_speed_multiplier","enabled":False}))
+            z.writestr("main.lua","return 1.15")
+        self.assertEqual(already_native(source)["kind"],"ready-lua")
+        work=self.root/"output"
+        p=convert(source,work,"",2)
+        self.assertFalse(p["needs_unity"])
+        self.assertEqual((work/"output/speed-iOS.zip").read_bytes(),source.read_bytes())
+    def test_native_content_hash_and_passthrough(self):
+        m={"id":"test-bolt","api":3,"kind":"content","weapon":{"effect":"lightning"}}
+        payload={"main.lua":b"return {attack=function() return 1 end}","icon.png":b"original test bytes"}
+        p=self.root/"bolt.zip";package_out(p,m,payload)
+        with zipfile.ZipFile(p) as z:
+            got=json.loads(z.read("manifest.json"))
+            self.assertEqual({x["path"]:x["sha256"] for x in got["files"]},
+                             {x:hashlib.sha256(v).hexdigest() for x,v in payload.items()})
+        self.assertEqual(already_native(p)["kind"],"ready-content")
+        bad=self.root/"bad.zip"
+        with zipfile.ZipFile(p) as original,zipfile.ZipFile(bad,"w") as z:
+            for n in original.namelist():z.writestr(n,b"wrong" if n=="main.lua" else original.read(n))
+        with self.assertRaises(ValueError):already_native(bad)
+    def test_reject_code_and_duplicate_json(self):
+        for p in ["../foo","/bad","x.dll","x.EXE","x\\y","a//b","a/.."]:
+            with self.assertRaises(ValueError):safe_content_path(p)
+        with self.assertRaises(ValueError):load_json(b'{"api":3,"api":1}')
+        self.assertTrue(lua_hook("stat_add:Luck"))
+        self.assertFalse(lua_hook("stat_add:Unused0"))
+        self.assertFalse(lua_hook("run_anything"))
+    def test_animation_patch_only_changes_root_controller(self):
+        class Obj:
+            def __init__(self, oid, kind, raw, tree=None):
+                self.path_id=oid; self.type=SimpleNamespace(name=kind);self.raw=raw;self.tree=tree
+                self.assets_file=SimpleNamespace(target_platform=9)
+            def get_raw_data(self):return self.raw
+            def read_typetree(self):return dict(self.tree)
+            def save_typetree(self,tree):
+                self.tree=tree;self.raw=b"controller cleared"
+            def read(self):return SimpleNamespace(m_Name="walk")
+        before_controller={"m_FileID":0,"m_PathID":12};after_controller={"m_FileID":0,"m_PathID":0}
+        animator=Obj(1,"Animator",b"old animator",{"m_Controller":before_controller,"m_Enabled":1})
+        output_animator=Obj(1,"Animator",b"controller cleared",{"m_Controller":after_controller,"m_Enabled":1})
+        mesh=Obj(2,"Mesh",b"unchanged mesh")
+        bundle=Obj(3,"AssetBundle",b"unchanged bundle")
+        clip=Obj(4,"AnimationClip",b"unchanged clip")
+        root=Mock();root.read.return_value=SimpleNamespace(m_Component=[SimpleNamespace(component=SimpleNamespace(deref=lambda:animator))])
+        original=SimpleNamespace(files={"bundle":SimpleNamespace(save=lambda **k:b"fixed bundle")},
+                                 objects=[animator,mesh,bundle,clip],container={"clip":clip})
+        rebuilt=SimpleNamespace(files=original.files,objects=[output_animator,mesh,bundle,clip],container={"clip":clip})
+        character={"model":"model.prefab","walk":"walk"}
+        with patch("UnityPy.load",side_effect=[original,rebuilt]),patch("content_converter.container_asset",return_value=root):
+            self.assertEqual(fix_content_animation(b"original",character),(b"fixed bundle",True))
+            self.assertEqual(animator.tree["m_Controller"],after_controller)
+        with patch("UnityPy.load",return_value=original),patch("content_converter.container_asset",return_value=root):
+            self.assertEqual(fix_content_animation(b"fixed bundle",character),(b"fixed bundle",False))
+    def test_animation_fix_not_used_for_weapon_passthrough(self):
+        path=self.root/"weapon.zip"
+        package_out(path,{"id":"weapon","api":3,"kind":"content","weapon":{"effect":"arrow"}},{"main.lua":b"return {}","icon.png":b"test"})
+        with patch("content_converter.fix_content_animation",side_effect=AssertionError("weapon-only cannot invoke animator patch")):
+            self.assertFalse(convert(path,self.root/"out","",2)["needs_unity"])
+        self.assertEqual((self.root/"out/output/weapon-iOS.zip").read_bytes(),path.read_bytes())
+    def test_expanded_projectile_plan_preserves_exact_address(self):
+        a=self.root/"Assets/ioscontent";a.mkdir(parents=True)
+        (a/"ChrispyScythe.prefab").write_text("prefab")
+        anim=self.root/"Assets/AnimationClip";anim.mkdir()
+        (anim/"Fall.anim").write_text("AnimationClip:\n  m_Name: Fall\n")
+        plan={"paths":[],"addresses":[]}
+        add_clips_to_plan(self.root,plan,{"iosContentClips":["Fall"],"iosProjectilePath":"assets/ioscontent/chrispyscythe.prefab"})
+        self.assertEqual(plan["projectile"],"Assets/ioscontent/ChrispyScythe.prefab")
+        self.assertIn("assets/ioscontent/chrispyscythe.prefab",plan["addresses"])
+        self.assertTrue((self.root/"Assets/GeneratedSkinShaders/ProjectileTrail.shader").is_file())
+    def test_patch_only_once(self):
+        p=self.root/"prepare.py";p.write_text('    editor=project/"Assets/Editor"\n')
+        with patch("projectile_extract.patch_visual_extract"),patch("projectile_extract.patch_builder"):
+            install_adapter(p);self.assertIn("add_clips_to_plan(project, plan, skin)",p.read_text())
+        with self.assertRaises(ValueError):install_adapter(p)
+
+if __name__=="__main__":unittest.main()

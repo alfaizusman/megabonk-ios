@@ -1,0 +1,21 @@
+{
+  "name": "megabonk-ios-leaderboard",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "megabonk-ios-leaderboard",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "GAME_VERSION": "1.0.69",
+    "SUBMISSIONS_ENABLED": "true"
+  },
+  "observability": {
+    "enabled": false
+  }
+}
