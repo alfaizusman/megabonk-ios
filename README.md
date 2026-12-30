@@ -73,7 +73,7 @@ The [skin converter workflow](.github/workflows/skin-converter.yml) rebuilds sup
 3. Download and extract the `Converted-iOS-skins` artifact; import the individual `*-iOS.zip` from the launcher.
 4. Select the corresponding in-game character and play.
 
-Multiple independent rigs and skins have been converted; two different skin packs have been seen working in active gameplay. A standalone visual model extracted from a full custom-character mod has also passed the regular converter, but this does not enable full character mods. Custom stats, weapons, passives, Windows plug-ins, Lua and embedded audio/video are not supported. Individual skin compatibility can vary.
+Multiple independent rigs and skins have been converted; two different skin packs have been seen working in active gameplay. A standalone visual model extracted from a full custom-character mod has passed the regular converter. The workflow can now automatically isolate compatible visual models and skin variants, using the `model_target` input to choose their existing character; full character mechanics remain unsupported. Automatic extraction passed local project preparation and still needs a fresh iOS conversion test. Custom stats, weapons, passives, Windows plug-ins, Lua and embedded audio/video are not supported. Individual skin compatibility can vary.
 
 See the [skin conversion and import guide](tools/ios-skin/README.md) for supported formats and limitations.
 

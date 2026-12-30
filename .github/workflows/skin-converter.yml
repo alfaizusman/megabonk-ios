@@ -1,19 +1,46 @@
 name: Convert Skin for iOS
 
-# Visual soloSkin packages only. No game files or Windows DLL mods are needed.
+# Visual-only conversion: standalone skins and compatible extracted character models. No game files needed.
 # Supply a ZIP you are authorized to convert via your own private input link.
 "on":
   workflow_dispatch:
     inputs:
       skin_zip_url:
-        description: Direct HTTPS link to a skin ZIP (visible in the workflow run)
+        description: Direct HTTPS link to a mod ZIP containing visual skins (visible in the workflow run)
         type: string
         required: true
       manifest:
-        description: Optional exact .custom.json path (blank converts all compatible skin variants)
+        description: Optional exact .custom.json path (blank scans all compatible visual variants)
         type: string
         required: false
         default: ""
+      model_target:
+        description: Replace this existing character for extracted full-character models only
+        type: choice
+        required: true
+        default: SirOofie
+        options:
+          - Fox
+          - Calcium
+          - SirOofie
+          - Cl4nk
+          - Megachad
+          - Ogre
+          - Robinette
+          - Athena
+          - Birdo
+          - Bush
+          - Bandit
+          - Monke
+          - Noelle
+          - TonyMcZoom
+          - Amog
+          - Spaceman
+          - Ninja
+          - Vlad
+          - Dicehead
+          - SirChadwell
+          - Roberto
 
 permissions:
   contents: read
@@ -24,8 +51,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      SOURCE_SHA: 48b5a4ad64d5bbafe641b81ddb71686a4bd83e23
+      SOURCE_SHA: 67ac5d753b9163f3e9b8ea3cb8d75f3868e6b2a4
       SKIN_MANIFEST: ${{ inputs.manifest }}
+      MODEL_TARGET: ${{ inputs.model_target }}
     steps:
       - name: Fetch pinned skin converter source
         shell: bash
@@ -50,9 +78,9 @@ jobs:
           set -euo pipefail
           python -m pip install -r skin-source/tools/ios-skin/requirements.txt
           cd skin-source/tools/ios-skin
-          python -m unittest -v test_skin_proof.py test_convert_batch.py
+          python -m unittest -v test_skin_proof.py test_convert_batch.py test_visual_extract.py
 
-      - name: Download and plan the user-supplied skin-only ZIP
+      - name: Download and inspect the user-supplied mod ZIP
         env:
           SKIN_ZIP_URL: ${{ inputs.skin_zip_url }}
         shell: bash
@@ -67,7 +95,7 @@ jobs:
             --max-filesize 134217728 --proto '=https' --proto-redir '=https' \
             -o skin-input/skin.zip "$SKIN_ZIP_URL"
           python skin-source/tools/ios-skin/convert_batch.py skin-input/skin.zip \
-            --manifest "$SKIN_MANIFEST" --plan-only
+            --manifest "$SKIN_MANIFEST" --model-target "$MODEL_TARGET" --plan-only
 
       - name: Install AssetRipper 2.0.0
         shell: bash
@@ -125,7 +153,7 @@ jobs:
         run: |
           set -euo pipefail
           xvfb-run -a python -u skin-source/tools/ios-skin/convert_batch.py skin-input/skin.zip \
-            --manifest "$SKIN_MANIFEST" --assetripper "$RIPPER_EXE" --unity "$UNITY_EXE" --work "$PWD/skin-work"
+            --manifest "$SKIN_MANIFEST" --model-target "$MODEL_TARGET" --assetripper "$RIPPER_EXE" --unity "$UNITY_EXE" --work "$PWD/skin-work"
 
       - name: Show Unity error if conversion failed
         if: failure()
