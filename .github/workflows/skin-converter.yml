@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      SOURCE_SHA: 67ac5d753b9163f3e9b8ea3cb8d75f3868e6b2a4
+      SOURCE_SHA: 3231f23c7dffe0cbf0529197c6549749e62a1bfb
       SKIN_MANIFEST: ${{ inputs.manifest }}
       MODEL_TARGET: ${{ inputs.model_target }}
     steps:
