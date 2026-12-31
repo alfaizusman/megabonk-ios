@@ -19,8 +19,13 @@ name: Convert Mod for iOS
         type: string
         required: false
         default: ""
+      override_skin_target:
+        description: Override the original skin character with model_target (visual-only ZIPs)
+        type: boolean
+        required: false
+        default: false
       model_target:
-        description: Vanilla target for skin-only or visual fallback; ignored for full content
+        description: Vanilla target for visual fallback, or selected override; ignored for gameplay ZIPs
         type: choice
         required: true
         default: SirOofie
@@ -69,9 +74,9 @@ jobs:
           git -C expansion-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
           git -C expansion-source sparse-checkout init --cone
           git -C expansion-source sparse-checkout set tools/ios-features/mod-expansion
-          git -C expansion-source fetch --depth 1 --filter=blob:none origin 30a038627055892de63f862127921b4dc9cbab7d
+          git -C expansion-source fetch --depth 1 --filter=blob:none origin 32c37904ff3bbde99bb86a44cf974deb50f3b978
           git -C expansion-source checkout -q --detach FETCH_HEAD
-          test "$(git -C expansion-source rev-parse HEAD)" = "30a038627055892de63f862127921b4dc9cbab7d"
+          test "$(git -C expansion-source rev-parse HEAD)" = "32c37904ff3bbde99bb86a44cf974deb50f3b978"
       - name: Fetch pinned skin converter source
         shell: bash
         run: |
@@ -90,6 +95,8 @@ jobs:
           cp expansion-source/tools/ios-features/mod-expansion/projectile_extract.py skin-source/tools/ios-skin/
           cp expansion-source/tools/ios-features/mod-expansion/ProjectileTrail.shader skin-source/tools/ios-skin/
           cp expansion-source/tools/ios-features/mod-expansion/test_content_converter.py skin-source/tools/ios-skin/
+          cp expansion-source/tools/ios-features/mod-expansion/retarget_skin.py skin-source/tools/ios-skin/
+          cp expansion-source/tools/ios-features/mod-expansion/test_retarget_skin.py skin-source/tools/ios-skin/
           python3 skin-source/tools/ios-skin/content_converter.py --install-adapter skin-source/tools/ios-skin/prepare_conversion.py
 
       - uses: actions/setup-python@v5
@@ -102,7 +109,7 @@ jobs:
           set -euo pipefail
           python -m pip install -r skin-source/tools/ios-skin/requirements.txt
           cd skin-source/tools/ios-skin
-          python -m unittest -v test_skin_proof.py test_convert_batch.py test_visual_extract.py test_content_converter.py
+          python -m unittest -v test_skin_proof.py test_convert_batch.py test_visual_extract.py test_content_converter.py test_retarget_skin
 
       - name: Download and inspect the user-supplied mod ZIP
         id: plan
@@ -197,6 +204,13 @@ jobs:
           fi
           "${runner[@]}" skin-source/tools/ios-skin/content_converter.py skin-input/skin.zip \
             "${mode[@]}" --manifest "$SKIN_MANIFEST" --model-target "$MODEL_TARGET" "${tools[@]}" --work "$PWD/skin-work"
+
+      - name: Override visual-only skin target (optional)
+        if: success() && inputs.override_skin_target
+        shell: bash
+        run: |
+          set -euo pipefail
+          python skin-source/tools/ios-skin/retarget_skin.py "$PWD/skin-work/output" --target "$MODEL_TARGET"
 
       - name: Show Unity error if conversion failed
         if: failure()
