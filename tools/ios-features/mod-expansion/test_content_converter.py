@@ -2,7 +2,7 @@ import hashlib,json,pathlib,tempfile,unittest,zipfile
 from unittest.mock import patch, Mock
 from types import SimpleNamespace
 from content_converter import (add_clips_to_plan, already_native, base_stats, convert, install_adapter,
-    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale, deduplicate_build_plan)
+    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale, deduplicate_build_plan, patch_single_material_map)
 
 class ContentTests(unittest.TestCase):
     def setUp(self):
@@ -118,9 +118,15 @@ class ContentTests(unittest.TestCase):
         for paths,addresses in [(["A","B"],["x","x"]),(["A","A"],["x","y"]),
                                (["A","a"],["x","x"]),(["A"],[])]:
             with self.assertRaises(ValueError):deduplicate_build_plan({"paths":paths,"addresses":addresses})
+    def test_single_material_slot_explicit_mapping(self):
+        from visual_extract import map_material_slots
+        self.assertEqual(map_material_slots({8},[9],[[9]]),{8:9})
+        self.assertEqual(map_material_slots({8},[9],[]),{8:9})
+        for current,targets in [({8,10},[9]),({8},[9,10]),({0},[9]),({8},[0])]:
+            with self.assertRaises(ValueError):map_material_slots(current,targets,[])
     def test_patch_only_once(self):
         p=self.root/"prepare.py";p.write_text('    editor=project/"Assets/Editor"\n')
-        with patch("projectile_extract.patch_visual_extract"),patch("projectile_extract.patch_builder"):
+        with patch("projectile_extract.patch_visual_extract"),patch("projectile_extract.patch_builder"),patch("content_converter.patch_single_material_map"):
             install_adapter(p);self.assertIn("add_clips_to_plan(project, plan, skin)",p.read_text());self.assertIn("deduplicate_build_plan(plan)",p.read_text())
         with self.assertRaises(ValueError):install_adapter(p)
 

@@ -371,6 +371,20 @@ def deduplicate_build_plan(plan):
     # the original skin manifest, renderer material arrays or texture references.
     return plan
 
+def patch_single_material_map(path):
+    """A prefab with one material and one declared target has no slot ambiguity."""
+    p=pathlib.Path(path);s=p.read_text()
+    anchor='    if not candidates:raise ValueError("Cannot safely map the selected variant material slots")'
+    if s.count(anchor)!=1:raise ValueError("Unexpected pinned material mapper")
+    replacement='''    if not candidates:
+        # The original prefab has exactly one unique material and the author
+        # declared exactly one replacement. There is only one possible map.
+        if len(current)==1 and len(target_ids)==1:
+            original,replacement=next(iter(current)),target_ids[0]
+            if original and replacement:return {original:replacement}
+        raise ValueError("Cannot safely map the selected variant material slots")'''
+    p.write_text(s.replace(anchor,replacement))
+
 def install_adapter(path):
     p=pathlib.Path(path);s=p.read_text()
     anchor='    editor=project/"Assets/Editor"'
@@ -378,6 +392,7 @@ def install_adapter(path):
     p.write_text(s.replace(anchor,'    import os\n    if os.environ.get("IOS_CONTENT_CONVERT") == "1":\n        from content_converter import add_clips_to_plan\n        add_clips_to_plan(project, plan, skin)\n    from content_converter import deduplicate_build_plan\n    deduplicate_build_plan(plan)\n'+anchor))
     from projectile_extract import patch_visual_extract,patch_builder
     patch_visual_extract(p.with_name("visual_extract.py"))
+    patch_single_material_map(p.with_name("visual_extract.py"))
     patch_builder(p.with_name("BuildSkinBundle.cs"))
     # Avoid a circular import between convert_batch -> prepare_conversion ->
     # content_converter: import is made only inside prepare().
