@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pinned-source integration check. Never downloads game data or runs Unity."""
 from pathlib import Path
-import argparse, os, re, subprocess, sys, tempfile, textwrap, urllib.request
+import argparse, os, re, shutil, subprocess, sys, tempfile, textwrap, urllib.request
 
 HERE = Path(__file__).resolve().parent
 CORE = "4d66eed8090a63bdc9bdab89f041afe734e63120"
@@ -53,6 +53,27 @@ def prep_touch(workflow, root):
         text=text.replace(previous,next_value)
     touch.write_text(text)
 
+def duo(workflow, assets):
+    """Apply the optional iPhone Duo overlay to the exact prepared sources."""
+    source = workflow.read_text()
+    # The preflight and Mac jobs must generate the same resolution helper.
+    copies = [re.sub(r"(?m)^ {10}", "", part.split("\n          '''\n", 1)[0]) + "\n"
+              for part in source.split("video_code = '''")[1:]]
+    assert len(copies) == 2 and copies[0] == copies[1]
+    (assets / "Scripts/IosMobileVideo.cs").write_text(copies[0])
+    run(sys.executable, "-B", HERE / "duo/apply_duo.py", assets)
+    again = subprocess.run([sys.executable, "-B", str(HERE / "duo/apply_duo.py"), str(assets)], capture_output=True)
+    assert again.returncode != 0, "Duo overlay must refuse to apply twice"
+    from tree_sitter import Language, Parser
+    import tree_sitter_c_sharp
+    parser = Parser(Language(tree_sitter_c_sharp.language()))
+    for name in ["IosMobileVideo.cs", "IosDuoScreen.cs", "AndroidTouchControls.cs"]:
+        path = next(assets.rglob(name))
+        if parser.parse(path.read_bytes()).root_node.has_error:
+            raise RuntimeError("C# Duo syntax error: " + name)
+    print("IOS_DUO_PINNED_SOURCE_OK", flush=True)
+
+
 def syntax(assets):
     from tree_sitter import Language, Parser
     import tree_sitter_c_sharp, tree_sitter_objc
@@ -76,6 +97,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("workflow", type=Path)
     p.add_argument("--source-cache", type=Path, help="Optional exact pinned local source fixture (no network)")
+    p.add_argument("--keep", type=Path, help="Copy the prepared sources here for inspection")
     a=p.parse_args()
     with tempfile.TemporaryDirectory(prefix="megabonk-source-only-") as tmp:
         root=Path(tmp); workspace=root/"work/workspace"; assets=workspace/"Assets"
@@ -105,5 +127,7 @@ def main():
             files=list(assets.rglob(Path(name).name));assert len(files)==1,name
             if parser.parse(files[0].read_bytes()).root_node.has_error:raise RuntimeError("C# expansion syntax error: "+name)
         print("IOS_PINNED_SOURCE_MOD_EXPANSION_OK (source-only; no game data)",flush=True)
+        duo(a.workflow.resolve(),assets)
+        if a.keep: shutil.copytree(assets,a.keep)
 
 if __name__=="__main__":main()

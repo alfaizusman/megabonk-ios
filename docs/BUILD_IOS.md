@@ -48,6 +48,7 @@ Use your own authorized Unity account/license. Do not paste credentials in workf
 
 1. Open **Actions → Build Megabonk iOS → Run workflow**.
 2. Select `main`, set `operation` to `build-ipa` and choose `macos-latest` (default, device-proven ARM build), or `macos-26-intel` for the Intel runner. Leave the leaderboard URL blank to disable online rankings, or supply your own dedicated HTTPS origin.
+   For iPhone Duo, also tick `iphone_duo`. It uses GitHub's `xcode-27` runner instead of the one selected above. See the [Duo notes](../tools/ios-features/duo/README.md).
 3. Wait for the Linux full-input preflight, native Unity iOS export and Xcode compilation.
 
 The host can be Intel or ARM, but the exported app always targets **ARM64 iOS**. GitHub runner queue times are separate from actual compilation time. A failed input preflight avoids wasting a Mac build.

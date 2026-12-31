@@ -7,6 +7,11 @@ name: Megabonk iOS proof
 
 "on":
   workflow_dispatch:
+    inputs:
+      iphone_duo:
+        description: Build with Xcode 27.1 or later for iPhone Duo
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,7 +19,7 @@ permissions:
 jobs:
   build:
     name: Unity iOS proof IPA
-    runs-on: macos-latest
+    runs-on: ${{ inputs.iphone_duo && 'xcode-27' || 'macos-latest' }}
     steps:
       - name: Check Unity secrets
         env:
@@ -75,6 +80,12 @@ jobs:
           restore-keys: |
             Library-ios-proof-mac-
 
+      - name: Add iPhone Duo startup
+        if: inputs.iphone_duo
+        run: |
+          mkdir -p ios-proof/Assets/Plugins/iOS
+          cp tools/ios-features/duo/MegabonkScene.mm ios-proof/Assets/Plugins/iOS/
+
       - name: Build Xcode project
         run: |
           unity-cli run --unity-project ios-proof \
@@ -89,6 +100,10 @@ jobs:
           proj="$(find build -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)"
           echo "Xcode project: $proj"
           test -n "$proj" && test -d "$proj"
+
+      - name: Prepare Xcode project for iPhone Duo
+        if: inputs.iphone_duo
+        run: python3 tools/ios-features/duo/xcode_duo.py export "$(dirname "$(find build -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)")"
 
       - name: Ensure IL2CPP deploy tools
         run: |
@@ -149,6 +164,10 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             IPHONEOS_DEPLOYMENT_TARGET=15.0 \
             build
+
+      - name: Check iPhone Duo app
+        if: inputs.iphone_duo
+        run: python3 tools/ios-features/duo/xcode_duo.py verify "$(find derived/Build/Products -maxdepth 2 -name '*.app' -type d | head -n 1)"
 
       - name: Package unsigned IPA
         run: |
