@@ -1,7 +1,8 @@
 # Experimental iOS Mod Expansion
 
-The main build includes the device-tested feature update. Expanded mod support
-remains optional and experimental.
+The playable preview includes the device-tested native launcher and mod runtime.
+The Linux converter can extend compatibility without rebuilding the current IPA.
+Expanded content support remains experimental.
 
 ## Supported formats
 
@@ -37,9 +38,15 @@ the community leaderboard; cosmetic-only skins retain the existing modded board.
 
 ### Convert Mod for iOS
 
-The main **Convert Mod for iOS** workflow defaults to content
-adaptation. Supply your own authorized mod ZIP URL. Check **Skin only** to use
-the visual conversion route (including jiggle metadata). Leave it unchecked to attempt independent content.
+The main **Convert Mod for iOS** workflow defaults to content adaptation. Supply
+your own authorized mod ZIP URL and leave `manifest` blank to inspect all declared variants.
+
+| Workflow option | Behavior |
+| :--- | :--- |
+| **Keep compatible parts** (on by default) | Keep independently playable characters, compatible data, animations and weapon visuals where safe. If a valid local attack prefab has no supported projectile class, use an explicitly labeled native basic weapon fallback. Uncheck for strict content conversion. |
+| **Skin only** (off by default) | Use the visual-only conversion route; overrides Keep compatible parts. |
+| **Model target** | Vanilla character used for extracted model-only skin fallbacks. |
+| **Override skin target** (off by default) | Retarget visual-only outputs to the selected vanilla character, including existing authored skins. Does not change gameplay ZIPs. |
 
 By default, existing skins retain their authored character; extracted full-character visual fallbacks use `model_target`. Enable **override_skin_target** to apply the chosen `model_target` to all generated visual-only ZIPs, including authored skins. The optional post-processing step changes only `soloSkin.eCharacter` and checks the original bundle bytes. Full gameplay/content ZIPs remain unchanged. The conversion report records the original and final skin target. No IPA rebuild is needed.
 
@@ -54,12 +61,18 @@ By default, existing skins retain their authored character; extracted full-chara
   radius and custom upgrade modifiers are copied into explicit typed data.
   Native hit effects, targeting/burst rules and unsupported PC scripts remain
   adaptations rather than exact reproductions. Each variant has a separate content ID.
-  Updated IPA required to display native projectile visuals or play the new
-  jump/fall transition correctly; earlier IPAs can use the compatible old host
-  effect. Older converted packages without a falling clip hold the final jump pose.
+  The current device-tested IPA supports these visuals and animation transitions.
+  Reconvert original PC ZIPs when needed; the converter changes do not require
+  rebuilding that IPA. Older IPAs may use the compatible native host effect.
   The full-character bundle automatically clears its competing root Animator
   controller reference, retaining all movement clips; this exact fix was
   verified on-device with Miku. Skin-only packages retain their controllers.
+  The converter resolves exact same-address sprite/texture pairs, deduplicates
+  identical asset/address entries, and uses explicit clip object IDs to distinguish
+  same-named animation states in Keep compatible parts mode. Excessive horizontal
+  humanoid root motion is removed without changing vertical or limb animation.
+  Out-of-range explosion radii use the bounded native default, and wholly default
+  white cube placeholder projectiles use the native host visual instead.
 - Existing API 1/2 Lua and API 3 compatible iOS-ready character/weapon/item
   archives are checked and copied unchanged except for the device-proven
   controller fix on iOS-ready full character bundles. They do not install Unity.
@@ -69,12 +82,35 @@ By default, existing skins retain their authored character; extracted full-chara
   asset build is reported, not silently accepted. No Windows DLLs or source
   scripts from CCC packages are executed or translated.
 - Import `*-Content-iOS.zip` under Gameplay mods and restart after enable.
-  Import visual-only ZIPs under Mods. The JSON conversion report describes
-  preserved and approximated features and is not an importable mod.
+  Import visual-only ZIPs under **Skins**. Ready Lua/API 3 content belongs under
+  Gameplay even if its filename does not contain `Content`. Check the report's
+  `kind` or `importTab` when present. It describes preserved and approximated
+  features and is not an importable mod.
 - Full content conversion is experimental: source preparation is validated
-  separately from Unity compilation and physical-device testing. God of Death's
-  scythe, Miku-Miku Beam projectiles and jump animation are device-verified;
-  other packages still require individual testing.
+  separately from Unity compilation and physical-device testing. The final
+  converter regression suite passed 52 tests, and both repositories passed
+  source-only Linux checks. A successful conversion is not proof of gameplay behavior.
+
+### Tested mod examples
+
+| Package | Latest verified result |
+| :--- | :--- |
+| God of Death | Independent character with native-host scythe visual; iPhone-tested |
+| Miku | Independent character with blue beam projectile visual and corrected jump animation; iPhone-tested |
+| Cownoichi, Sonic | Independent characters; iPhone-tested |
+| Shiori Novella | Independent character; native projectile visual fallback, iPhone-tested |
+| Vergil | Independent character with in-place movement correction; iPhone-tested |
+| Dante (Shirtless / Awakened) | Both variants converted with in-place movement correction; final device verification not recorded |
+| Huss | Independent character, original basketball visual using native basic attack, iPhone-tested |
+| Guts | Independent character with native fireball visual instead of the PC placeholder cube; iPhone-tested |
+| Goth Witch Noelle, Yuzu | Visual-only skin adaptations verified on iPhone; Yuzu's optional gameplay adaptation passed local preparation only |
+| Tiny Cowboy Cl4nk | Skin converted and preview applied; gameplay untested while character locked |
+
+These examples describe individual observed results, not blanket compatibility
+with all versions or original PC behaviors. The converted character or weapon
+may behave differently from its Windows version; custom passive logic and
+unsupported scripts are not ported. No third-party mod files are included in
+this repository.
 
 The source-only test workflow provides two original test-package ZIPs:
 Example-Speed-Lua (15% movement increase) and Example-Practice-Bolt (Lua

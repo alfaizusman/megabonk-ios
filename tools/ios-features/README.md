@@ -5,7 +5,8 @@ These overlays are included in the main device-tested build.
 - Native fullscreen rendering, with HUD elements constrained to the device safe area.
 - Polished startup launcher with settings, save backup/restore and diagnostic export.
 - Optional community leaderboard: automatic run scores, weekly/all-time ranking, character filters, and separate normal and cosmetic-modified runs.
-- Skin ZIP import continues to use the existing visual-only runtime loader.
+- Borderless launcher with cached backgrounds, mod renaming/notes, filtering/sorting and a compact mod library.
+- Independent skin ZIPs, supported native-host gameplay packages and bounded Lua hooks. The Linux converter includes a **Keep compatible parts** option; the [mod guide](mod-expansion/README.md) describes supported formats and tested cases. Compatible converter improvements do not require a new IPA.
 
 The leaderboard is optional and disabled by default. No leaderboard traffic is sent before the player enables it. This is a community board: validation, rate limits and duplicate protection reduce abuse, but a client-controlled score cannot establish cheat-proof competitive integrity.
 
