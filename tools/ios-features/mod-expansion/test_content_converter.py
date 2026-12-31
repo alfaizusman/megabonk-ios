@@ -2,7 +2,7 @@ import hashlib,json,pathlib,tempfile,unittest,zipfile
 from unittest.mock import patch, Mock
 from types import SimpleNamespace
 from content_converter import (add_clips_to_plan, already_native, base_stats, convert, install_adapter,
-    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale, deduplicate_build_plan, patch_single_material_map, normalize_humanoid_root_xz)
+    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale, deduplicate_build_plan, patch_single_material_map, normalize_humanoid_root_xz, paired_sprite_texture, explosion_radius_override)
 
 class ContentTests(unittest.TestCase):
     def setUp(self):
@@ -142,9 +142,41 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(normalize_humanoid_root_xz(small),(small,False))
         ambiguous=source.replace("m_EditorCurves: []","m_EditorCurves: [something]")
         self.assertEqual(normalize_humanoid_root_xz(ambiguous),(ambiguous,False))
+    def test_sprite_icon_pair_requires_same_local_texture(self):
+        file=object();other=object()
+        def ptr(kind,pid,asset_file=file,external=0):
+            v=Mock();v.type.name=kind;v.path_id=pid;v.m_FileID=external
+            v.deref.return_value.assets_file=asset_file
+            return v
+        t=ptr("Texture2D",101);s=ptr("Sprite",102)
+        source=ptr("Texture2D",101)
+        s.read.return_value.m_RD.texture=source
+        env=SimpleNamespace(container=Mock())
+        def select(entries):
+            env.container.items.return_value=[("Assets/Portrait.png",x) for x in entries]
+            return paired_sprite_texture(env,"assets/portrait.png")
+        self.assertEqual(select([t,s]),101)
+        self.assertEqual(select([s,t]),101)
+        for entries in ([t],[s],[t,s,ptr("Texture2D",103)],[t,ptr("Material",102)]):
+            self.assertIsNone(select(entries))
+        source.path_id=999;self.assertIsNone(select([t,s]))
+        source.path_id=101;source.m_FileID=1;self.assertIsNone(select([t,s]))
+        source.m_FileID=0;source.deref.return_value.assets_file=other;self.assertIsNone(select([t,s]))
+
+    def test_explosion_radius_uses_native_default_if_outside_runtime_limits(self):
+        for radius in (0.4,1,30):
+            self.assertEqual(explosion_radius_override({"explosionRadius":radius}),(radius,None))
+        for radius in (5000,.001):
+            value,note=explosion_radius_override({"explosionRadius":radius})
+            self.assertIsNone(value);self.assertIn("native host radius retained",note)
+        self.assertEqual(explosion_radius_override({"explosionRadius":0}),(None,None))
+        self.assertEqual(explosion_radius_override({}),(None,None))
+        for radius in (float("nan"),float("inf"),-1,True,"5"):
+            with self.assertRaises(ValueError):explosion_radius_override({"explosionRadius":radius})
+
     def test_patch_only_once(self):
         p=self.root/"prepare.py";p.write_text('    editor=project/"Assets/Editor"\n')
-        with patch("projectile_extract.patch_visual_extract"),patch("projectile_extract.patch_builder"),patch("content_converter.patch_single_material_map"):
+        with patch("projectile_extract.patch_visual_extract"),patch("projectile_extract.patch_builder"),patch("content_converter.patch_single_material_map"),patch("content_converter.patch_sprite_icon_roots"):
             install_adapter(p);self.assertIn("add_clips_to_plan(project, plan, skin)",p.read_text());self.assertIn("deduplicate_build_plan(plan)",p.read_text())
         with self.assertRaises(ValueError):install_adapter(p)
 

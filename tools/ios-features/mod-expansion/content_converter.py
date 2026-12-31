@@ -201,6 +201,20 @@ def png_asset(env,path):
     if len(v)>4*1024*1024:raise ValueError("Portrait/icon exceeds 4 MiB")
     return v
 
+def explosion_radius_override(fields):
+    # Zero means the existing iOS runtime uses the native host default.
+    # For an authored but oversized positive radius, keep that same safe
+    # native default rather than inventing a replacement radius or rejecting
+    # otherwise compatible character visuals. Invalid values still fail.
+    if "explosionRadius" not in fields:return None,None
+    radius=fields["explosionRadius"]
+    if type(radius) not in (int,float) or not math.isfinite(radius) or radius<0:
+        raise ValueError("Invalid explosion radius")
+    if radius==0:return None,None
+    if not .01<=radius<=30:
+        return None,"Authored explosion radius outside iOS limits; native host radius retained."
+    return radius,None
+
 def adapt(original,original_env,normalized_env,skin):
     c=original["character"];w=original["weapon"]
     identity=str(c["eCharacter"])+":"+skin["skinName"]+":"+skin["prefabPath"]
@@ -240,13 +254,14 @@ def adapt(original,original_env,normalized_env,skin):
     if upgrades:weapon["iosUpgrades"]=upgrades
     if "projectileRadius" in projectile_fields:
         weapon["projectileRadius"]=valid_number(projectile_fields["projectileRadius"],.01,20)
-    if "explosionRadius" in projectile_fields:
-        weapon["explosionRadius"]=valid_number(projectile_fields["explosionRadius"],.01,30)
+    radius,radius_note=explosion_radius_override(projectile_fields)
+    if radius is not None:weapon["explosionRadius"]=radius
     manifest={"id":ident,"api":3,"kind":"content","character":char,"weapon":weapon}
     notes=["Preserved authored root scale, rig, movement clips, character stats and collider.",
            "Original projectile class "+source+" mapped to native "+effect+" template; updated runtime checks exact class and falls back safely if unavailable. Older iOS builds use the compatible fallback. Custom scripts and audio are not reproduced.",
            "Supported authored base weapon stats, upgrade modifiers and projectile radius carried over. Native host targeting range, burst and damage handling remain authoritative.",
            "Native weapon uses generated neutral Lua attack callback; no Windows scripts executed or translated."]
+    if radius_note:notes.append(radius_note)
     passive=original.get("passive")
     if isinstance(passive,dict):
         code=passive.get("passive")
@@ -256,7 +271,7 @@ def adapt(original,original_env,normalized_env,skin):
                                 "description":f"Experimental: +{v*100:g}% {k} per level.",
                                 "perLevel":[{"stat":k,"amount":v}]}
             notes.append("Preserved pinned vanilla per-level passive: "+k+" "+str(v)+"/level."+(" Mark/explosion behavior omitted." if code==0 else ""))
-        elif code!=9:notes.append("Unsupported passive omitted.")
+        else:notes.append("Unsupported or custom passive omitted.")
     payload={"main.lua":b"return {attack=function(level,target) return 1 end}\n",
              "portrait.png":png_asset(normalized_env,skin["iconPath"]),
              "weapon.png":png_asset(original_env,w["iconPath"])}
@@ -429,6 +444,48 @@ def patch_single_material_map(path):
         raise ValueError("Cannot safely map the selected variant material slots")'''
     p.write_text(s.replace(anchor,replacement))
 
+def paired_sprite_texture(env,path):
+    """Resolve only a provable same-address Sprite / source Texture2D pair."""
+    entries=[v for k,v in env.container.items() if k.casefold()==path.casefold()]
+    if len(entries)!=2:return None
+    textures=[v for v in entries if v.type.name=="Texture2D"]
+    sprites=[v for v in entries if v.type.name=="Sprite"]
+    if len(textures)!=1 or len(sprites)!=1:return None
+    t,s=textures[0],sprites[0]
+    try:
+        source=s.read().m_RD.texture
+        if source.m_FileID==t.m_FileID==s.m_FileID==0 and t.path_id==source.path_id and t.deref().assets_file is s.deref().assets_file is source.deref().assets_file:
+            return t.path_id
+    except (AttributeError,ValueError,TypeError,KeyError):pass
+    return None
+
+def patch_sprite_icon_roots(path):
+    """Patch the pinned visual extractor and inspector consistently."""
+    path=pathlib.Path(path)
+    p=path/"inspect_skin.py";s=p.read_text()
+    anchor='        pointer = assets.get(name.lower())'
+    replacement=anchor+"""
+        if want == "Texture2D":
+            from content_converter import paired_sprite_texture
+            pid=paired_sprite_texture(env,name)
+            if pid is not None:
+                pointer=next(v.asset for k,v in bundle.m_Container
+                             if k.casefold()==name.casefold() and v.asset.path_id==pid)
+"""
+    if s.count(anchor)!=1 or "paired_sprite_texture" in s:raise ValueError("Unexpected pinned inspect_skin.py")
+    p.write_text(s.replace(anchor,replacement))
+    p=path/"visual_extract.py";s=p.read_text()
+    anchor='        v=container.get(name.casefold())'
+    replacement=anchor+"""
+        if v is None and typ=="Texture2D":
+            from content_converter import paired_sprite_texture
+            pid=paired_sprite_texture(env,name)
+            if pid is not None:
+                v=next(x for x in grouped[name.casefold()] if x["asset"]["m_FileID"]==0 and x["asset"]["m_PathID"]==pid)
+"""
+    if s.count(anchor)!=1 or "paired_sprite_texture" in s:raise ValueError("Unexpected pinned visual_extract.py")
+    p.write_text(s.replace(anchor,replacement))
+
 def install_adapter(path):
     p=pathlib.Path(path);s=p.read_text()
     anchor='    editor=project/"Assets/Editor"'
@@ -437,6 +494,7 @@ def install_adapter(path):
     from projectile_extract import patch_visual_extract,patch_builder
     patch_visual_extract(p.with_name("visual_extract.py"))
     patch_single_material_map(p.with_name("visual_extract.py"))
+    patch_sprite_icon_roots(p.parent)
     patch_builder(p.with_name("BuildSkinBundle.cs"))
     # Avoid a circular import between convert_batch -> prepare_conversion ->
     # content_converter: import is made only inside prepare().
