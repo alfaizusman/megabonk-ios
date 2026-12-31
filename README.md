@@ -296,6 +296,7 @@ Please do not attach game archives, proprietary binaries, private download links
 | [OpenBonk](https://github.com/martin2844/OpenBonk) · Martin and contributors | Original reconstruction tools and Android groundwork |
 | vedinad | Original Megabonk game |
 | [Alfaiz Usman](https://github.com/alfaizusman) | iOS adaptation, build pipeline and testing |
+| OpenAI Codex and Meta Muse | AI-assisted development |
 
 This project would not be possible without the original work on Megabonk and OpenBonk.
 
