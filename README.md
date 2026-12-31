@@ -67,7 +67,7 @@ Captured on iPhone, with device frames added for presentation.
 | Audio and effects settings | ✅ Available |
 | Touch layout editor, icon labels and profile controls | ✅ Observed in gameplay |
 | Haptic feedback | ✅ Verified on iPhone |
-| iPhone Duo: both displays, folding during a run and separate touch layouts | 🔬 Optional build; runs on iPhone Duo, detailed checklist pending |
+| iPhone Duo: both displays, folding during a run and separate touch layouts | ✅ Optional build; verified on iPhone Duo (mods not tested) |
 | Controller support with fixed mapping; touch controls fade/hide automatically when a controller is connected | ✅ Working |
 | Native startup launcher and Files ZIP importer | ✅ Device-tested |
 | Optional custom character skins | ✅ Multiple skin packs verified in gameplay |

@@ -26,9 +26,9 @@ The first time the phone is opened, the inner layout is copied from the outer on
 On an iPhone Duo with iOS 27.4, built with Xcode 27.1:
 
 - The no-game proof app started closed, then followed unfolding and folding without restarting. It reported 2034x1398 on the outer display and 2853x2007 on the inner one.
-- The full Megabonk 1.0.69 build installed and ran.
+- The full Megabonk 1.0.69 build worked when folding and unfolding during a run, at reduced resolution, with buttons moved separately on each display, when folding on the death screen, and when folding while the app was in the background.
 
-The individual checklist items above have not been confirmed one by one.
+Mods and custom skins have not been tested on iPhone Duo.
 
 ### Known limits
 
