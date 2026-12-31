@@ -2,7 +2,7 @@ import hashlib,json,pathlib,tempfile,unittest,zipfile
 from unittest.mock import patch, Mock
 from types import SimpleNamespace
 from content_converter import (add_clips_to_plan, already_native, base_stats, convert, install_adapter,
-    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale, deduplicate_build_plan, patch_single_material_map, normalize_humanoid_root_xz, paired_sprite_texture, explosion_radius_override, select_projectile, UnsupportedProjectileClass, distinct_clip_names)
+    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale, deduplicate_build_plan, patch_single_material_map, normalize_humanoid_root_xz, paired_sprite_texture, explosion_radius_override, select_projectile, UnsupportedProjectileClass, distinct_clip_names, default_white_material)
 
 class ContentTests(unittest.TestCase):
     def setUp(self):
@@ -189,6 +189,18 @@ class ContentTests(unittest.TestCase):
         env=SimpleNamespace(objects=[clip(1,"Take 001"),clip(2,"Take 001"),clip(3,"Unique"),clip(4,"iOS_Content_idle")])
         with patch("content_converter.clip_mapping",return_value=({"idle":"Take 001","walk":"Take 001","run":"Take 001","fall":"Unique"},{"idle":1,"walk":2,"run":2,"fall":3})):
             self.assertEqual(distinct_clip_names(env,{}),{1:("Take 001","iOS_Content_idle_1"),2:("Take 001","iOS_Content_walk")})
+
+    def test_default_white_material_does_not_match_authored_appearance(self):
+        import copy
+        white={"m_Name":"Default-Material","m_SavedProperties":{"m_TexEnvs":[("_MainTex",{"m_Texture":{"m_FileID":0,"m_PathID":0}})],"m_Colors":[("_Color",{"r":1,"g":1,"b":1,"a":1}),("_EmissionColor",{"r":0,"g":0,"b":0,"a":1})]}}
+        self.assertTrue(default_white_material(white))
+        for change in ("name","texture","color","emission"):
+            t=copy.deepcopy(white)
+            if change=="name":t["m_Name"]="Leather"
+            elif change=="texture":t["m_SavedProperties"]["m_TexEnvs"][0][1]["m_Texture"]["m_PathID"]=7
+            elif change=="color":t["m_SavedProperties"]["m_Colors"][0][1]["r"]=.5
+            else:t["m_SavedProperties"]["m_Colors"][1][1]["r"]=1
+            self.assertFalse(default_white_material(t))
 
     def test_patch_only_once(self):
         p=self.root/"prepare.py";p.write_text('    editor=project/"Assets/Editor"\n')

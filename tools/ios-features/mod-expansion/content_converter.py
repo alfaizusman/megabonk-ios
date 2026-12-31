@@ -551,6 +551,53 @@ def install_adapter(path):
     # Avoid a circular import between convert_batch -> prepare_conversion ->
     # content_converter: import is made only inside prepare().
     
+def default_white_material(tree):
+    """Recognize the untextured default material; authored colors stay intact."""
+    if tree.get("m_Name")!="Default-Material":return False
+    saved=tree.get("m_SavedProperties")
+    if not isinstance(saved,dict):return False
+    maps=saved.get("m_TexEnvs")
+    if not isinstance(maps,list) or not maps:return False
+    for _,entry in maps:
+        ptr=entry.get("m_Texture")
+        if not isinstance(ptr,dict) or ptr.get("m_FileID")!=0 or ptr.get("m_PathID")!=0:return False
+    colors=dict(saved.get("m_Colors") or [])
+    white=colors.get("_Color")
+    emission=colors.get("_EmissionColor")
+    if not isinstance(white,dict) or any(white.get(k)!=1 for k in ("r","g","b","a")):return False
+    if not isinstance(emission,dict) or any(emission.get(k)!=0 for k in ("r","g","b")):return False
+    return True
+
+def placeholder_cube_visual(env,path):
+    """Reject solely built-in cube/default white rendering, not authored meshes."""
+    root=container_asset(env,path,"GameObject")
+    seen=set();filters=[];renderers=[]
+    def visit(ref):
+        if ref.path_id in seen or len(seen)>=128:return False
+        seen.add(ref.path_id);g=ref.read()
+        for pair in g.m_Component:
+            o=pair.component.deref()
+            if o is None:return False
+            if o.type.name=="Transform":
+                for child in o.read().m_Children:
+                    if not visit(child.deref().read().m_GameObject):return False
+            elif o.type.name=="MeshFilter":
+                p=o.read().m_Mesh
+                if p.m_FileID<1 or p.m_FileID>len(o.assets_file.externals) or p.path_id!=10202:return False
+                if not str(o.assets_file.externals[p.m_FileID-1].path).casefold().endswith("/unity default resources"):return False
+                filters.append(ref.path_id)
+            elif o.type.name=="MeshRenderer":
+                mats=o.read().m_Materials
+                if not mats:return False
+                for p in mats:
+                    if p.m_FileID or not p.path_id:return False
+                    m=p.deref()
+                    if m.type.name!="Material" or not default_white_material(m.read_typetree()):return False
+                renderers.append(ref.path_id)
+            else:return False
+        return True
+    return visit(root) and bool(filters) and sorted(filters)==sorted(renderers)
+
 def prep_variant(archive,variant,allow_partial=False):
     import UnityPy
     r=variant["record"]
@@ -577,7 +624,10 @@ def prep_variant(archive,variant,allow_partial=False):
         skin=dict(sm["soloSkin"],iosProjectilePath=projectile_path)
         combined=visual_bundle(expanded,skin,original["skins"])
         combined=apply_clip_names(combined,changes)
-        validate_visual(UnityPy.load(combined),projectile_path)
+        visual_env=UnityPy.load(combined)
+        validate_visual(visual_env,projectile_path)
+        if placeholder_cube_visual(visual_env,projectile_path):
+            raise ValueError("Original projectile is only a default white cube placeholder")
         sm["soloSkin"]=skin;raw=combined
         manifest["weapon"]["projectileVisual"]=projectile_path
         notes.append("Recovered original projectile mesh/Animator/trail visuals, stripped all gameplay and audio components.")
