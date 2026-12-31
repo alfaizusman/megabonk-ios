@@ -9,7 +9,7 @@
 
 **An unofficial native iOS port of Megabonk, built on [OpenBonk](https://github.com/martin2844/OpenBonk).**
 
-[Build guide](docs/BUILD_IOS.md) · [Status](#project-status) · [Features](#features) · [Controls](docs/CONTROLS_IOS.md) · [Mods](tools/ios-features/mod-expansion/README.md) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Credits](#credits)
+[Build guide](docs/BUILD_IOS.md) · [Status](#project-status) · [Screenshots](#screenshots) · [Features](#features) · [Controls](docs/CONTROLS_IOS.md) · [Mods](tools/ios-features/mod-expansion/README.md) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Credits](#credits)
 
 </div>
 
@@ -33,6 +33,26 @@ The aim is to retain the original game's gameplay and visual identity while maki
 The current build progresses from startup through the main menu and character selection into a generated world, including combat, enemies, the HUD and on-screen controls. Two on-device Forest starts completed without logged errors.
 
 The planned playable-preview feature scope is complete. This remains a community preview, not a claim that every level, character, boss or iOS device is fully supported.
+
+## Screenshots
+
+Captured on iPhone, with device frames added for presentation.
+
+### Gameplay
+
+| Native gameplay | Custom character — Miku |
+| :---: | :---: |
+| <img src="docs/screenshots/native-gameplay.jpg" alt="Sir Oofie in combat in the Forest with native iOS touch controls" width="480"> | <img src="docs/screenshots/miku-gameplay.jpg" alt="Miku custom character in the Forest on iPhone" width="480"> |
+
+### Launcher
+
+| Home | Skins |
+| :---: | :---: |
+| <img src="docs/screenshots/launcher.jpg" alt="Megabonk iOS launcher with Play, Mods and Settings" width="480"> | <img src="docs/screenshots/skins.jpg" alt="Skin manager with imported mods, notes, filters and toggles" width="480"> |
+| **Gameplay mods** | **Settings** |
+| <img src="docs/screenshots/gameplay-mods.jpg" alt="Gameplay mod manager with individually selectable content packages" width="480"> | <img src="docs/screenshots/settings.jpg" alt="Launcher settings with opt-in scores and progress backup and restore" width="480"> |
+
+<sub>In-game and launcher artwork belongs to its respective rights holders. Launcher background art references are credited in the screenshots.</sub>
 
 ## Features
 
