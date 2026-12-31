@@ -2,7 +2,7 @@ import hashlib,json,pathlib,tempfile,unittest,zipfile
 from unittest.mock import patch, Mock
 from types import SimpleNamespace
 from content_converter import (add_clips_to_plan, already_native, base_stats, convert, install_adapter,
-    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale, deduplicate_build_plan, patch_single_material_map)
+    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale, deduplicate_build_plan, patch_single_material_map, normalize_humanoid_root_xz)
 
 class ContentTests(unittest.TestCase):
     def setUp(self):
@@ -124,6 +124,24 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(map_material_slots({8},[9],[]),{8:9})
         for current,targets in [({8,10},[9]),({8},[9,10]),({0},[9]),({8},[0])]:
             with self.assertRaises(ValueError):map_material_slots(current,targets,[])
+    def test_humanoid_root_horizontal_in_place_only(self):
+        def block(axis,values,path="",classid=95):
+            body="".join(f"        time: {i}\n        value: {v}\n        inSlope: 3\n        outSlope: -4\n" for i,v in enumerate(values))
+            return "  - serializedVersion: 2\n"+body+f"    attribute: {axis}\n    path: {path}\n    classID: {classid}\n    script: {{fileID: 0}}\n"
+        x=block("RootT.x",[.1,.02]);y=block("RootT.y",[.5,.3]);z=block("RootT.z",[2.03,3.57])
+        other=block("RootQ.x",[.42,.55])+block("RootT.z",[8,9],"Body",4)
+        header="AnimationClip:\n  m_FloatCurves:\n";tail="  m_PPtrCurves: []\n  m_EditorCurves: []\n  m_EulerEditorCurves: []\n"
+        source=header+x+y+z+other+tail
+        result,changed=normalize_humanoid_root_xz(source)
+        self.assertTrue(changed)
+        self.assertIn(y,result);self.assertIn(other,result)
+        self.assertNotIn("value: 3.57",result)
+        self.assertEqual(result.count("value: 0\n"),4)
+        self.assertEqual(normalize_humanoid_root_xz(result),(result,False))
+        small=header+x+y+block("RootT.z",[.1,.2])+tail
+        self.assertEqual(normalize_humanoid_root_xz(small),(small,False))
+        ambiguous=source.replace("m_EditorCurves: []","m_EditorCurves: [something]")
+        self.assertEqual(normalize_humanoid_root_xz(ambiguous),(ambiguous,False))
     def test_patch_only_once(self):
         p=self.root/"prepare.py";p.write_text('    editor=project/"Assets/Editor"\n')
         with patch("projectile_extract.patch_visual_extract"),patch("projectile_extract.patch_builder"),patch("content_converter.patch_single_material_map"):

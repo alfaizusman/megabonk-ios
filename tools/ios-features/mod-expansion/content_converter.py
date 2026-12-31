@@ -318,6 +318,44 @@ def package_out(path,manifest,payload):
     except Exception:
         path.unlink(missing_ok=True);raise
 
+def normalize_humanoid_root_xz(text, limit=.5):
+    """Make excessive humanoid-root horizontal translation in-place.
+
+    Direct-sampled external characters use native player motion for translation.
+    Only AssetRipper's explicit root Animator RootT.x/z float curves qualify.
+    Leave ordinary bounded offsets, all other curve data, height, rotation and
+    time untouched. Avoid modifying any clip with an ambiguous editor curve copy.
+    """
+    section=re.search(r"(?ms)^  m_FloatCurves:\n(.*?)^  m_PPtrCurves:",text)
+    if not section:return text,False
+    if not re.search(r"(?m)^  m_EditorCurves: \[\]$",text) or not re.search(r"(?m)^  m_EulerEditorCurves: \[\]$",text):
+        return text,False
+    blocks=re.split(r"(?m)(?=^  - serializedVersion:)",section.group(1))
+    if not blocks or blocks[0]!="":return text,False
+    selected={};values={}
+    for i,block in enumerate(blocks):
+        name=re.findall(r"(?m)^    attribute: (RootT\.[xyz])$",block)
+        if len(name)!=1 or not re.search(r'(?m)^    path:[ \t]*(?:""|\'\')?[ \t]*$',block) or not re.search(r"(?m)^    classID: 95$",block) or not re.search(r"(?m)^    script: \{fileID: 0\}$",block):
+            continue
+        axis=name[0][-1]
+        if axis in selected:return text,False
+        try:
+            vals=[float(v) for v in re.findall(r"(?m)^        value: ([^\n]+)$",block)]
+            ts=[float(v) for v in re.findall(r"(?m)^        time: ([^\n]+)$",block)]
+        except ValueError:return text,False
+        if not vals or len(vals)!=len(ts) or not all(math.isfinite(x) for x in vals+ts):
+            return text,False
+        selected[axis]=i;values[axis]=vals
+    if set(selected)!={"x","y","z"}:return text,False
+    if all(max(abs(v) for v in values[a])<=limit and max(values[a])-min(values[a])<=limit for a in ("x","z")):
+        return text,False
+    changed=list(blocks)
+    for a in ("x","z"):
+        i=selected[a]
+        changed[i]=re.sub(r"(?m)^(        (?:value|inSlope|outSlope): )[^\n]+$",r"\g<1>0",blocks[i])
+    updated=text[:section.start(1)]+"".join(changed)+text[section.end(1):]
+    return updated,updated!=text
+
 def add_clips_to_plan(project,plan,skin):
     names=skin.get("iosContentClips")
     if not names:return plan
@@ -339,6 +377,12 @@ def add_clips_to_plan(project,plan,skin):
         if value in matched:matched[value].append(f.relative_to(project).as_posix())
     for i,n in enumerate(names):
         if len(matched[n])!=1:raise ValueError("Missing/ambiguous recovered AnimationClip: "+n)
+        clip_path=project/matched[n][0]
+        original=clip_path.read_text(encoding="utf-8")
+        in_place,changed=normalize_humanoid_root_xz(original)
+        if changed:
+            clip_path.write_text(in_place,encoding="utf-8")
+            print("IOS_CONTENT_ROOT_XZ_IN_PLACE: "+n,flush=True)
         plan["paths"].append(matched[n][0]);plan["addresses"].append(f"assets/ios-content-animation/{i:02d}.anim")
     projectile=skin.get("iosProjectilePath")
     if projectile:
