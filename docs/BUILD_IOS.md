@@ -36,7 +36,7 @@ Open the private repository's **Settings → Secrets and variables → Actions �
 
 | Secret | Value |
 | --- | --- |
-| `GAME_ZIP_URL` | Authorized private direct-download URL for the complete game-folder ZIP |
+| `GAME_ZIP_URL` (optional) | Authorized private direct-download URL for the complete game-folder ZIP. If unset, the build uses the one ZIP attached to a release tagged `game-files` in this private repository |
 | `UNITY_EMAIL` | Your Unity account email |
 | `UNITY_PASSWORD` | Your Unity account password |
 | `LAUNCHER_ART_ZIP_URL` (optional) | Authorized private ZIP with home.jpg, skins.jpg, gameplay.jpg and settings.jpg |

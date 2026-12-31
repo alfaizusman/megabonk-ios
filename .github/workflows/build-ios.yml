@@ -237,15 +237,19 @@ jobs:
             xcrun --sdk iphoneos clang++ -fobjc-arc -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" "$dst/tools/ios-skin-proof/runtime/IosSkinPicker.mm"
           fi
 
-      - name: Check game ZIP secret and disk
+      - name: Check game ZIP source and disk
         env:
+          GH_TOKEN: ${{ github.token }}
           GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
         run: |
-          if [ -z "$GAME_ZIP_URL" ]; then
-            echo "::error::Missing repository secret: GAME_ZIP_URL"
+          if [ -n "$GAME_ZIP_URL" ]; then
+            echo "Using the GAME_ZIP_URL secret."
+          elif [ "$(gh release view game-files --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[] | select(.name | endswith(".zip"))] | length')" = 1 ]; then
+            echo "Using the ZIP attached to the game-files release."
+          else
+            echo "::error::Attach one game ZIP to a release tagged game-files, or set the GAME_ZIP_URL secret."
             exit 1
           fi
-          echo "GAME_ZIP_URL secret is present."
           df -h . | tail -n 1
 
       - name: Get OpenBonk tools and overlay from public repo
@@ -276,12 +280,22 @@ jobs:
 
       - name: Download and extract full game ZIP
         env:
+          GH_TOKEN: ${{ github.token }}
           GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
         run: |
           set -euo pipefail
           mkdir -p data
           # Authorized private direct-download URL. Never echo credentials.
-          curl -fsSL --retry 3 --max-filesize 2147483648 -o data/game.zip "$GAME_ZIP_URL"
+          if [ -n "$GAME_ZIP_URL" ]; then
+            curl -fsSL --retry 3 --max-filesize 2147483648 -o data/game.zip "$GAME_ZIP_URL"
+          else
+            # No link set: use the ZIP attached to this private repository's release.
+            gh release download game-files --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --dir data/release ||
+              { echo "::error::Attach the game ZIP to a release tagged game-files, or set the GAME_ZIP_URL secret."; exit 1; }
+            files=(data/release/*.zip)
+            if [ "${#files[@]}" -ne 1 ]; then echo "::error::The game-files release must have exactly one ZIP."; exit 1; fi
+            mv "${files[0]}" data/game.zip
+          fi
           python3 - <<'PY'
           """Extract only the relevant files from one user-supplied game folder ZIP."""
           import os
@@ -2223,7 +2237,7 @@ jobs:
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: |
           missing=0
-          for name in GAME_ZIP_URL UNITY_EMAIL UNITY_PASSWORD; do
+          for name in UNITY_EMAIL UNITY_PASSWORD; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing repository secret: $name"
               missing=1
@@ -2264,12 +2278,22 @@ jobs:
 
       - name: Download and extract full game ZIP
         env:
+          GH_TOKEN: ${{ github.token }}
           GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
         run: |
           set -euo pipefail
           mkdir -p data
           # Authorized private direct-download URL. Never echo credentials.
-          curl -fsSL --retry 3 --max-filesize 2147483648 -o data/game.zip "$GAME_ZIP_URL"
+          if [ -n "$GAME_ZIP_URL" ]; then
+            curl -fsSL --retry 3 --max-filesize 2147483648 -o data/game.zip "$GAME_ZIP_URL"
+          else
+            # No link set: use the ZIP attached to this private repository's release.
+            gh release download game-files --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --dir data/release ||
+              { echo "::error::Attach the game ZIP to a release tagged game-files, or set the GAME_ZIP_URL secret."; exit 1; }
+            files=(data/release/*.zip)
+            if [ "${#files[@]}" -ne 1 ]; then echo "::error::The game-files release must have exactly one ZIP."; exit 1; fi
+            mv "${files[0]}" data/game.zip
+          fi
           python3 - <<'PY'
           """Extract only the relevant files from one user-supplied game folder ZIP."""
           import os
