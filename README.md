@@ -2,14 +2,14 @@
 
 <img src="docs/megabonk-ios-banner.svg" alt="Megabonk iOS — first playable build" width="100%">
 
-[![Status](https://img.shields.io/badge/Status-Playable%20Preview-238636?style=flat-square)](#project-status)
+[![Status](https://img.shields.io/badge/Status-Device%20Tested-238636?style=flat-square)](#project-status)
 ![iOS](https://img.shields.io/badge/iOS-ARM64-1677C7?style=flat-square&logo=apple&logoColor=white)
 ![Unity](https://img.shields.io/badge/Unity-2023.2-32383E?style=flat-square&logo=unity&logoColor=white)
 ![Rendering](https://img.shields.io/badge/Rendering-Metal-536471?style=flat-square)
 
 **An unofficial native iOS port of Megabonk, built on [OpenBonk](https://github.com/martin2844/OpenBonk).**
 
-[Build guide](docs/BUILD_IOS.md) · [Status](#project-status) · [Screenshots](#screenshots) · [Features](#features) · [Controls](docs/CONTROLS_IOS.md) · [Mods](tools/ios-features/mod-expansion/README.md) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Credits](#credits)
+[Build guide](docs/BUILD_IOS.md) · [Status](#project-status) · [Screenshots](#screenshots) · [Features](#features) · [Controls](docs/CONTROLS_IOS.md) · [Mods](tools/ios-features/mod-expansion/README.md) · [Mod Hub](#community-mod-hub) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Credits](#credits)
 
 </div>
 
@@ -27,12 +27,12 @@ The aim is to retain the original game's gameplay and visual identity while maki
 
 ## Project status
 
-> **Playable iOS preview — December 31, 2026**  
+> **Device-tested iOS build — December 31, 2026**  
 > Megabonk **1.0.69** now supports native touch controls, controllers, haptic feedback, launcher-based mod management, save backups and an optional community leaderboard. The first playable milestone was reached on December 29.
 
 The current build progresses from startup through the main menu and character selection into a generated world, including combat, enemies, the HUD and on-screen controls. Two on-device Forest starts completed without logged errors.
 
-The planned playable-preview feature scope is complete. This remains a community preview, not a claim that every level, character, boss or iOS device is fully supported.
+The planned feature scope is complete and the current build has been tested on iPhone. Not every level, character, boss or iOS device has been verified.
 
 ## Screenshots
 
@@ -107,6 +107,15 @@ The [Convert Mod for iOS workflow](.github/workflows/skin-converter.yml) runs on
 Full content conversion is experimental, and not every Windows mod is compatible. Native PC DLLs, arbitrary Windows scripting, custom maps and custom bosses are unsupported. Compatible weapon behavior uses native host effects; it is not an exact reproduction of every PC mod script. The conversion report describes adaptations and visual-only fallbacks.
 
 See the [mod compatibility and conversion guide](tools/ios-features/mod-expansion/README.md) and the [feature guide](tools/ios-features/README.md).
+
+### Community Mod Hub
+
+Browse compatible converted mods and submit new conversions for owner review. The optional **Supported Mods app** is a standalone WebForge website wrapper, not the Megabonk game IPA.
+
+- [Open the Mod Hub website](https://megabonk-mod-hub.zaimaycry.workers.dev)
+- Download the Supported Mods app (IPA): [DropDrive](https://dropdrive.rip/d/tYVKyXAi) · [Buzzheavier](https://buzzheavier.com/sc9xgai1nb2g)
+
+Original mod creators retain their rights; converted downloads are listed only where redistribution permission has been confirmed. A compatible, independently built Megabonk iOS installation is required to import the mods.
 
 ### Save management and community leaderboard
 
@@ -265,7 +274,7 @@ One known nonfatal controller settings warning remains. Further verification is 
 
 ## Development status
 
-The planned playable-preview scope is complete: native gameplay, mobile controls, launcher, save management, opt-in leaderboard, skin and experimental gameplay mod support, personal IPA builds and a Linux mod conversion workflow.
+The planned feature scope is complete: native gameplay, mobile controls, launcher, save management, opt-in leaderboard, skin and experimental gameplay mod support, personal IPA builds and a Linux mod conversion workflow.
 
 Remaining compatibility limits are documented rather than promised as future features: additional maps and bosses, longer sessions, more iPhone/iPad devices, arbitrary PC mod scripts and a standalone on-device PC-data importer are not fully validated or supported. The public one-ZIP template has passed source checks; a fresh full build with that exact template remains unverified.
 
