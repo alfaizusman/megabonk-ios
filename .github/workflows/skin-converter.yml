@@ -126,6 +126,10 @@ jobs:
           curl --fail --silent --show-error --location --retry 2 --max-time 600 \
             --max-filesize 134217728 --proto '=https' --proto-redir '=https' \
             -o skin-input/skin.zip "$SKIN_ZIP_URL"
+          if ! python3 -c 'import sys, zipfile; sys.exit(0 if zipfile.is_zipfile(sys.argv[1]) else 1)' skin-input/skin.zip; then
+            echo "::error::The download is not a ZIP archive. Use a direct authorized ZIP link, not a download webpage."
+            exit 1
+          fi
           mode=()
           if [[ "$SKIN_ONLY" == "true" ]]; then mode+=(--skin-only); fi
           python skin-source/tools/ios-skin/content_converter.py skin-input/skin.zip \
@@ -212,16 +216,56 @@ jobs:
           set -euo pipefail
           python skin-source/tools/ios-skin/retarget_skin.py "$PWD/skin-work/output" --target "$MODEL_TARGET"
 
-      - name: Show Unity error if conversion failed
-        if: failure()
+      - name: Show root-cause diagnostics for failed or skipped variants
+        if: always() && !cancelled()
+        env:
+          CONVERTER_FAILED: ${{ job.status == 'failure' }}
         shell: bash
         run: |
-          if [ -d skin-work ]; then
-            find skin-work -name unity.log -type f -print0 | while IFS= read -r -d '' log; do
-              echo "=== Unity conversion diagnostics ==="
-              tail -n 100 "$log" | sed -E 's#https?://[^[:space:]]+#[URL redacted]#g'
-            done
-          fi
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          root = pathlib.Path("skin-work")
+          if not root.is_dir():
+              raise SystemExit(0)
+          report = root / "output" / "conversion-report.json"
+          skipped = []
+          if report.is_file():
+              try:
+                  skipped = json.loads(report.read_text()).get("skipped", [])
+              except (OSError, ValueError):
+                  print("Conversion report could not be parsed.")
+          if os.environ.get("CONVERTER_FAILED") != "true" and not skipped:
+              raise SystemExit(0)
+          # Keep the useful early exception, not just Unity's shutdown timing table.
+          root_error = re.compile(r"BuildSkinBundle\.Run|InvalidDataException|InvalidOperationException|NullReferenceException|ArgumentException|error CS\d+|AssetBundle build failed|error building AssetBundle|missing rig|missing renderer|failed to import", re.I)
+          other_error = re.compile(r"\b[A-Za-z_]\w*Exception\b|(^|\s)error[: ]|fatal error|failed to build|failed to compile", re.I)
+          secret = re.compile(r"(?i)\b(password|access.?token|refresh.?token|authorization|license.?key|serial.?number|client.?secret)\b")
+          url = re.compile(r"https?://[^\s\"'<>]+", re.I)
+          email = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
+          def safe(line):
+              if secret.search(line):
+                  return "[line containing sensitive field redacted]"
+              line = email.sub("[email redacted]", url.sub("[URL redacted]", line))
+              # Prevent a log line beginning with :: from creating a workflow command.
+              return line.replace("\x1b", "")[:800]
+          print("=== Skipped variant count:", len(skipped), "===")
+          for i, log in enumerate(sorted(root.rglob("unity.log")), 1):
+              if i > 16:
+                  print("Additional logs omitted.")
+                  break
+              lines = log.read_text(errors="replace").splitlines()
+              primary = [n for n,l in enumerate(lines) if root_error.search(l) and not l.startswith("[Performance]")]
+              secondary = [n for n,l in enumerate(lines) if other_error.search(l) and not l.startswith("[Performance]")]
+              hits = list(dict.fromkeys(primary + secondary))[:12]
+              print("=== Unity conversion diagnostics", i, "===")
+              if not hits:
+                  print("No recognized exception; last non-performance lines:")
+                  hits = [max(0, len(lines)-30)]
+              indices = sorted({j for n in hits for j in range(max(0,n-3), min(len(lines),n+12))})
+              for n in indices[:180]:
+                  if not lines[n].startswith("[Performance]"):
+                      print(f"{n+1}: {safe(lines[n])}")
+          PY
 
       - name: Upload converted mod ZIPs
         if: success()
