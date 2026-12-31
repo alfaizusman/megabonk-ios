@@ -21,4 +21,16 @@ The first time the phone is opened, the inner layout is copied from the outer on
 6. Background the app, fold or unfold, and return.
 7. Check the launcher, mods, settings and level-up screens on both displays.
 
-Passing these on a device is still pending. Hinge-specific layouts are not included.
+### Tested so far
+
+On an iPhone Duo with iOS 27.4, built with Xcode 27.1:
+
+- The no-game proof app started closed, then followed unfolding and folding without restarting. It reported 2034x1398 on the outer display and 2853x2007 on the inner one.
+- The full Megabonk 1.0.69 build installed and ran.
+
+The individual checklist items above have not been confirmed one by one.
+
+### Known limits
+
+- The inner display reports more pixels than its 2670x1878 panel, so 100% resolution probably renders about 14% more than needed. Choose 75% if performance drops.
+- Hinge-specific layouts are not included.
