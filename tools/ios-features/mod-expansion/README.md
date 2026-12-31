@@ -39,8 +39,9 @@ the community leaderboard; cosmetic-only skins retain the existing modded board.
 
 The main **Convert Mod for iOS** workflow defaults to content
 adaptation. Supply your own authorized mod ZIP URL. Check **Skin only** to use
-the unchanged visual conversion route (including jiggle metadata and the
-selected vanilla target). Leave it unchecked to attempt independent content.
+the visual conversion route (including jiggle metadata). Leave it unchecked to attempt independent content.
+
+By default, existing skins retain their authored character; extracted full-character visual fallbacks use `model_target`. Enable **override_skin_target** to apply the chosen `model_target` to all generated visual-only ZIPs, including authored skins. The optional post-processing step changes only `soloSkin.eCharacter` and checks the original bundle bytes. Full gameplay/content ZIPs remain unchanged. The conversion report records the original and final skin target. No IPA rebuild is needed.
 
 - CCC character variants are inspected by their exact animator state mappings.
   The converter preserves the visual prefab, authored movement clips, base
