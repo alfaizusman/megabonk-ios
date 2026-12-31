@@ -2,7 +2,7 @@ import hashlib,json,pathlib,tempfile,unittest,zipfile
 from unittest.mock import patch, Mock
 from types import SimpleNamespace
 from content_converter import (add_clips_to_plan, already_native, base_stats, convert, install_adapter,
-    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale, deduplicate_build_plan, patch_single_material_map, normalize_humanoid_root_xz, paired_sprite_texture, explosion_radius_override)
+    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale, deduplicate_build_plan, patch_single_material_map, normalize_humanoid_root_xz, paired_sprite_texture, explosion_radius_override, select_projectile, UnsupportedProjectileClass, distinct_clip_names)
 
 class ContentTests(unittest.TestCase):
     def setUp(self):
@@ -173,6 +173,22 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(explosion_radius_override({}),(None,None))
         for radius in (float("nan"),float("inf"),-1,True,"5"):
             with self.assertRaises(ValueError):explosion_radius_override({"explosionRadius":radius})
+
+    def test_partial_weapon_fallback_is_opt_in_and_fail_closed(self):
+        with patch("content_converter.projectile_effect",return_value=("ProjectileArrow","arrow",{"projectileRadius":.5})):
+            self.assertEqual(select_projectile(None,{},True),("ProjectileArrow","arrow",{"projectileRadius":.5},False))
+        with patch("content_converter.projectile_effect",side_effect=UnsupportedProjectileClass("unsupported")):
+            with self.assertRaises(UnsupportedProjectileClass):select_projectile(None,{})
+            self.assertEqual(select_projectile(None,{},True),("unsupported","basic",{},True))
+        with patch("content_converter.projectile_effect",side_effect=ValueError("Missing projectile prefab")):
+            with self.assertRaisesRegex(ValueError,"Missing projectile"):select_projectile(None,{},True)
+
+    def test_distinct_clip_names_use_actual_object_ids(self):
+        def clip(pid,name):
+            return SimpleNamespace(path_id=pid,type=SimpleNamespace(name="AnimationClip"),read=lambda:SimpleNamespace(m_Name=name))
+        env=SimpleNamespace(objects=[clip(1,"Take 001"),clip(2,"Take 001"),clip(3,"Unique"),clip(4,"iOS_Content_idle")])
+        with patch("content_converter.clip_mapping",return_value=({"idle":"Take 001","walk":"Take 001","run":"Take 001","fall":"Unique"},{"idle":1,"walk":2,"run":2,"fall":3})):
+            self.assertEqual(distinct_clip_names(env,{}),{1:("Take 001","iOS_Content_idle_1"),2:("Take 001","iOS_Content_walk")})
 
     def test_patch_only_once(self):
         p=self.root/"prepare.py";p.write_text('    editor=project/"Assets/Editor"\n')

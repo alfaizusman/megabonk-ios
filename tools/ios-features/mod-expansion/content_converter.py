@@ -125,6 +125,9 @@ def component_script(obj):
     # Exact class/assembly contract, never run it.
     return (s.m_ClassName,s.m_AssemblyName)
 
+class UnsupportedProjectileClass(ValueError):
+    """A structurally valid local projectile has no compatible native script."""
+
 def projectile_effect(env,weapon):
     root=container_asset(env,weapon["weaponAttackPath"],"GameObject").read()
     objs={o.path_id:o for o in env.objects}
@@ -132,16 +135,17 @@ def projectile_effect(env,weapon):
              if component_script(c.component.deref())==("WeaponAttack","Assembly-CSharp")]
     if len(attacks)!=1:raise ValueError("Unrecognized CCC attack prefab")
     ref=attacks[0].read_typetree()["prefabProjectile"]
-    if ref["m_FileID"] or ref["m_PathID"] not in objs:raise ValueError("Missing projectile prefab")
+    if ref["m_FileID"] or ref["m_PathID"] not in objs or objs[ref["m_PathID"]].type.name!="GameObject":raise ValueError("Missing projectile prefab")
     projectile=objs[ref["m_PathID"]].read()
     scripts=[component_script(c.component.deref()) for c in projectile.m_Component]
     names=[s[0] for s in scripts if s and s[1]=="Assembly-CSharp" and s[0] in EFFECTS]
-    if len(names)!=1:raise ValueError("No supported projectile class; skin-only fallback")
+    if not names:raise UnsupportedProjectileClass("No supported projectile class; skin-only fallback")
+    if len(names)!=1:raise ValueError("Ambiguous native projectile class")
     script=next(c.component.deref() for c in projectile.m_Component if component_script(c.component.deref())==(names[0],"Assembly-CSharp"))
     fields=script.read_typetree()
     return names[0],EFFECTS[names[0]],fields
 
-def clip_mapping(env,skin):
+def clip_mapping(env,skin,include_ids=False):
     """Read authored AnimatorController state -> clip table, not filename guesses."""
     root=container_asset(env,skin["prefabPath"],"GameObject").read()
     ctrls=[]
@@ -154,7 +158,7 @@ def clip_mapping(env,skin):
     t=ctrls[0].read_typetree();tos=dict(t["m_TOS"]);objects={o.path_id:o for o in env.objects}
     aliases={"idle":"idle","walking":"walk","walk":"walk","run":"run","running":"run",
              "jumping":"jump","jump":"jump","falling":"fall","fall":"fall","grind":"surf","sliding":"surf"}
-    result={}
+    result={};ids={}
     for m in t["m_Controller"]["m_StateMachineArray"]:
         for state in m["data"]["m_StateConstantArray"]:
             s=state["data"]; role=aliases.get(str(tos.get(s["m_NameID"],"")).lower())
@@ -165,11 +169,46 @@ def clip_mapping(env,skin):
             o=objects.get(ptr["m_PathID"])
             if ptr["m_FileID"] or not o or o.type.name!="AnimationClip":raise ValueError("Invalid animator clip")
             name=text(o.read().m_Name,120)
-            if role in result and result[role]!=name:raise ValueError("Ambiguous animator state "+role)
-            result[role]=name
-    if "walk" not in result and "run" in result:result["walk"]=result["run"]
+            if role in result and (result[role]!=name or ids[role]!=o.path_id):raise ValueError("Ambiguous animator state "+role)
+            result[role]=name;ids[role]=o.path_id
+    if "walk" not in result and "run" in result:result["walk"]=result["run"];ids["walk"]=ids["run"]
     if "walk" not in result:raise ValueError("No authored walking/running state")
-    return result
+    return (result,ids) if include_ids else result
+
+def distinct_clip_names(env,skin):
+    """Choose unique names only for selected clip IDs that share a name."""
+    names,ids=clip_mapping(env,skin,include_ids=True)
+    all_names={}
+    for o in env.objects:
+        if o.type.name=="AnimationClip":
+            all_names.setdefault(o.read().m_Name,set()).add(o.path_id)
+    taken=set(all_names);changes={}
+    for role,pid in ids.items():
+        old=names[role]
+        if pid in changes or len(all_names.get(old,set()))<=1:continue
+        new="iOS_Content_"+role
+        n=0
+        while new in taken:
+            n+=1;new="iOS_Content_"+role+"_"+str(n)
+        changes[pid]=(old,new);taken.add(new)
+    return changes
+
+def apply_clip_names(raw,changes):
+    if not changes:return raw
+    import UnityPy
+    env=UnityPy.load(raw)
+    if len(env.files)!=1:raise ValueError("Expected one local clip bundle")
+    objs={o.path_id:o for o in env.objects}
+    for pid,(old,new) in changes.items():
+        o=objs.get(pid)
+        if o is None or o.type.name!="AnimationClip":raise ValueError("Selected clip missing during recovery")
+        tree=o.read_typetree()
+        if tree.get("m_Name")!=old:raise ValueError("Selected clip name changed during recovery")
+        tree["m_Name"]=new;o.save_typetree(tree)
+    rebuilt=next(iter(env.files.values())).save(packer="lz4")
+    verify={o.path_id:o for o in UnityPy.load(rebuilt).objects}
+    if any(verify[pid].read().m_Name!=new for pid,(old,new) in changes.items()):raise ValueError("Clip naming verification failed")
+    return rebuilt
 
 def authored_model_scale(env,skin):
     # PlayerRenderer assigns external.modelScale directly to the instantiated
@@ -215,11 +254,21 @@ def explosion_radius_override(fields):
         return None,"Authored explosion radius outside iOS limits; native host radius retained."
     return radius,None
 
-def adapt(original,original_env,normalized_env,skin):
+def select_projectile(env,weapon,allow_partial=False):
+    # Only a validated local prefab with no supported class gets a fallback.
+    # Broken or ambiguous references remain rejected. Never execute source DLLs.
+    try:
+        source,effect,fields=projectile_effect(env,weapon)
+        return source,effect,fields,False
+    except UnsupportedProjectileClass:
+        if not allow_partial:raise
+        return "unsupported","basic",{},True
+
+def adapt(original,original_env,normalized_env,skin,allow_partial=False):
     c=original["character"];w=original["weapon"]
     identity=str(c["eCharacter"])+":"+skin["skinName"]+":"+skin["prefabPath"]
     ident="ccc-"+hashlib.sha256(identity.encode()).hexdigest()[:20]
-    source,effect,projectile_fields=projectile_effect(original_env,w)
+    source,effect,projectile_fields,partial=select_projectile(original_env,w,allow_partial)
     clips=clip_mapping(normalized_env,skin)
     base=base_stats(c)
     height=valid_number(c["colliderHeight"],.1,20);width=valid_number(c["colliderWidth"],.05,10)
@@ -237,7 +286,8 @@ def adapt(original,original_env,normalized_env,skin):
           "bundle":"model.bundle","model":normalized(skin["prefabPath"]).lower(),"portrait":"portrait.png",
           "scale":authored_model_scale(normalized_env,skin),"baseStats":base,"collider":{"height":height,"width":width},**clips}
     if skin.get("jiggleBones"):char["jiggleBones"]=skin["jiggleBones"]
-    weapon={"id":"weapon","name":text(w["weaponName"],80),"description":text(w["weaponDescription"],360)+" [Experimental native "+effect+" adaptation]",
+    label=" (native fallback)" if partial else ""
+    weapon={"id":"weapon","name":text(w["weaponName"],80-len(label))+label,"description":("iOS native basic attack; original PC projectile logic omitted. " if partial else "")+text(w["weaponDescription"],300 if partial else 360)+" [Experimental native "+effect+" adaptation]",
             "effect":({"basic":"arrow","bluetooth":"arrow"}.get(effect,effect)),"iosNativeEffect":effect,"icon":"weapon.png","damage":damage,"cooldown":max(.05,1/speed),"range":10,
             "chainRange":0,"chainProc":0,"bounces":int(bounce)}
     allowed={9,10,11,12,15,16,18,19,24,45}
@@ -261,6 +311,8 @@ def adapt(original,original_env,normalized_env,skin):
            "Original projectile class "+source+" mapped to native "+effect+" template; updated runtime checks exact class and falls back safely if unavailable. Older iOS builds use the compatible fallback. Custom scripts and audio are not reproduced.",
            "Supported authored base weapon stats, upgrade modifiers and projectile radius carried over. Native host targeting range, burst and damage handling remain authoritative.",
            "Native weapon uses generated neutral Lua attack callback; no Windows scripts executed or translated."]
+    if partial:
+        notes[1]="Native weapon fallback: no supported original projectile class; retained compatible weapon stats and attempted stripped visuals. Original attack behavior is not reproduced."
     if radius_note:notes.append(radius_note)
     passive=original.get("passive")
     if isinstance(passive,dict):
@@ -499,7 +551,7 @@ def install_adapter(path):
     # Avoid a circular import between convert_batch -> prepare_conversion ->
     # content_converter: import is made only inside prepare().
     
-def prep_variant(archive,variant):
+def prep_variant(archive,variant,allow_partial=False):
     import UnityPy
     r=variant["record"]
     with zipfile.ZipFile(variant["archive"]) as z:
@@ -512,7 +564,10 @@ def prep_variant(archive,variant):
         roots=[f for n,f in files.items() if n.casefold()==pair]
         if len(roots)!=1:raise ValueError("Missing or ambiguous source bundle")
         raw0=z.read(roots[0])
-    manifest,payload,notes=adapt(original,UnityPy.load(raw0),UnityPy.load(raw),sm["soloSkin"])
+    changes=distinct_clip_names(UnityPy.load(raw),sm["soloSkin"]) if allow_partial else {}
+    raw=apply_clip_names(raw,changes)
+    manifest,payload,notes=adapt(original,UnityPy.load(raw0),UnityPy.load(raw),sm["soloSkin"],allow_partial)
+    if changes:notes.append("Preserved distinct authored animation states by naming "+str(len(changes))+" same-named clips using their exact Unity object IDs.")
     c=manifest["character"]
     sm["soloSkin"]["iosContentClips"]=list(dict.fromkeys(c[x] for x in ("walk","idle","run","jump","fall","surf") if x in c))
     try:
@@ -521,6 +576,7 @@ def prep_variant(archive,variant):
         expanded,projectile_path=add_root(raw0,original["weapon"])
         skin=dict(sm["soloSkin"],iosProjectilePath=projectile_path)
         combined=visual_bundle(expanded,skin,original["skins"])
+        combined=apply_clip_names(combined,changes)
         validate_visual(UnityPy.load(combined),projectile_path)
         sm["soloSkin"]=skin;raw=combined
         manifest["weapon"]["projectileVisual"]=projectile_path
@@ -533,7 +589,7 @@ def write_normalized(path,r,sm,raw):
     with zipfile.ZipFile(path,"x",zipfile.ZIP_DEFLATED) as z:
         z.writestr(r["manifest"],json.dumps(sm,indent=2,ensure_ascii=True));z.writestr(r["bundle"],raw)
 
-def convert(archive,work,requested,target,assetripper=None,unity=None,plan_only=False):
+def convert(archive,work,requested,target,assetripper=None,unity=None,plan_only=False,allow_partial=False):
     if archive.stat().st_size>MAX_ZIP:raise ValueError("ZIP exceeds download/inspection limit")
     ready=already_native(archive)
     if ready:
@@ -561,16 +617,18 @@ def convert(archive,work,requested,target,assetripper=None,unity=None,plan_only=
     reports=[];out=work/"output";out.mkdir()
     for i,v in enumerate(variants,1):
         r=v["record"];info=None;sm=None;raw=None
-        try:info,sm,raw=prep_variant(archive,v)
+        try:info,sm,raw=prep_variant(archive,v,allow_partial)
         except Exception as e:
             # Preserve existing known-good skin conversion for unsupported content.
             fallback=str(e)[:200]
         else:fallback=None
         kind="experimental-content" if info else v["kind"]
-        row={"manifest":v["source_manifest"],"name":v["skin"],"kind":kind}
+        row={"manifest":v["source_manifest"],"name":v["skin"],"kind":kind,"importTab":"Gameplay" if info else "Skins"}
         if info:row["notes"]=info[2];row["character"]=info[0]["character"]["name"];row["weapon"]=info[0]["weapon"]["name"];row["jiggleBoneCount"]=len(info[0]["character"].get("jiggleBones",[]))
         elif fallback:row["notes"]=["Full content not convertible: "+fallback,"Visual-only fallback."]
-        if info:row["projectileVisual"]=bool(info[0]["weapon"].get("projectileVisual"))
+        if info:
+            row["projectileVisual"]=bool(info[0]["weapon"].get("projectileVisual"))
+            row["nativeWeaponFallback"]=any(n.startswith("Native weapon fallback:") for n in info[2])
         if plan_only:reports.append(row);continue
         def rebuild(source,local):
             env=dict(os.environ);env.pop("IOS_CONTENT_CONVERT",None)
@@ -616,6 +674,9 @@ def convert(archive,work,requested,target,assetripper=None,unity=None,plan_only=
                 info[2].append("Projectile visual iOS rebuild failed; reverted to native visuals: "+str(visual_error)[:160])
                 row["projectileVisual"]=False
                 with zipfile.ZipFile(v["archive"]) as original:plain=original.read(r["bundle"])
+                if allow_partial:
+                    import UnityPy
+                    plain=apply_clip_names(plain,distinct_clip_names(UnityPy.load(plain),sm["soloSkin"]))
                 fallback=norm/f"{i:02d}-content-native-fallback.zip";write_normalized(fallback,r,sm,plain)
                 dest=rebuild(fallback,work/f"variant-{i:02d}-fallback")
             row["artifact"]=dest.name;reports.append(row)
@@ -628,7 +689,7 @@ def convert(archive,work,requested,target,assetripper=None,unity=None,plan_only=
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("archive",type=pathlib.Path,nargs="?")
-    p.add_argument("--install-adapter",type=pathlib.Path);p.add_argument("--skin-only",action="store_true")
+    p.add_argument("--install-adapter",type=pathlib.Path);p.add_argument("--skin-only",action="store_true");p.add_argument("--allow-partial",action="store_true")
     p.add_argument("--manifest",default="");p.add_argument("--model-target",default="SirOofie",type=character_id)
     p.add_argument("--plan-only",action="store_true");p.add_argument("--github-output",type=pathlib.Path)
     p.add_argument("--assetripper",type=pathlib.Path);p.add_argument("--unity",type=pathlib.Path);p.add_argument("--work",type=pathlib.Path)
@@ -646,12 +707,12 @@ def main():
         env=dict(os.environ);env.pop("IOS_CONTENT_CONVERT",None)
         subprocess.run(argv,check=True,env=env);plan={"needs_unity":True}
     elif a.plan_only:
-        with tempfile.TemporaryDirectory(prefix="content-plan-") as tmp:plan=convert(archive,pathlib.Path(tmp)/"work",a.manifest,a.model_target,plan_only=True)
+        with tempfile.TemporaryDirectory(prefix="content-plan-") as tmp:plan=convert(archive,pathlib.Path(tmp)/"work",a.manifest,a.model_target,plan_only=True,allow_partial=a.allow_partial)
         print(json.dumps(plan,indent=2,ensure_ascii=True))
     else:
         if not a.work:p.error("--work required")
         if not already_native(archive) and not all((a.assetripper,a.unity)):p.error("Unity/AssetRipper required for model conversion")
-        plan=convert(archive,a.work.resolve(),a.manifest,a.model_target,a.assetripper,a.unity)
+        plan=convert(archive,a.work.resolve(),a.manifest,a.model_target,a.assetripper,a.unity,allow_partial=a.allow_partial)
         print(json.dumps(plan,indent=2,ensure_ascii=True))
     if a.github_output:
         with a.github_output.open("a") as f:f.write("needs_unity="+str(plan["needs_unity"]).lower()+"\n")
