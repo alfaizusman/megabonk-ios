@@ -2,7 +2,7 @@ import hashlib,json,pathlib,tempfile,unittest,zipfile
 from unittest.mock import patch, Mock
 from types import SimpleNamespace
 from content_converter import (add_clips_to_plan, already_native, base_stats, convert, install_adapter,
-    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale)
+    load_json, package_out, safe_content_path, lua_hook, fix_content_animation, authored_model_scale, deduplicate_build_plan)
 
 class ContentTests(unittest.TestCase):
     def setUp(self):
@@ -104,10 +104,24 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(plan["projectile"],"Assets/ioscontent/ChrispyScythe.prefab")
         self.assertIn("assets/ioscontent/chrispyscythe.prefab",plan["addresses"])
         self.assertTrue((self.root/"Assets/GeneratedSkinShaders/ProjectileTrail.shader").is_file())
+    def test_duplicate_bundle_material_plan_preserves_slots(self):
+        plan={"paths":["Assets/model.prefab","Assets/sword.mat","Assets/sword.mat","Assets/coat.mat"],
+              "addresses":["assets/model.prefab","assets/sword.mat","assets/sword.mat","assets/coat.mat"],
+              "materials":["Assets/sword.mat","Assets/sword.mat","Assets/coat.mat"]}
+        mats=plan["materials"][:]
+        self.assertIs(deduplicate_build_plan(plan),plan)
+        self.assertEqual(plan["paths"],["Assets/model.prefab","Assets/sword.mat","Assets/coat.mat"])
+        self.assertEqual(plan["addresses"],["assets/model.prefab","assets/sword.mat","assets/coat.mat"])
+        self.assertEqual(plan["materials"],mats)
+        self.assertIs(deduplicate_build_plan(plan),plan)
+    def test_conflicting_explicit_assets_rejected(self):
+        for paths,addresses in [(["A","B"],["x","x"]),(["A","A"],["x","y"]),
+                               (["A","a"],["x","x"]),(["A"],[])]:
+            with self.assertRaises(ValueError):deduplicate_build_plan({"paths":paths,"addresses":addresses})
     def test_patch_only_once(self):
         p=self.root/"prepare.py";p.write_text('    editor=project/"Assets/Editor"\n')
         with patch("projectile_extract.patch_visual_extract"),patch("projectile_extract.patch_builder"):
-            install_adapter(p);self.assertIn("add_clips_to_plan(project, plan, skin)",p.read_text())
+            install_adapter(p);self.assertIn("add_clips_to_plan(project, plan, skin)",p.read_text());self.assertIn("deduplicate_build_plan(plan)",p.read_text())
         with self.assertRaises(ValueError):install_adapter(p)
 
 if __name__=="__main__":unittest.main()

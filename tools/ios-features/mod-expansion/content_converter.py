@@ -349,11 +349,33 @@ def add_clips_to_plan(project,plan,skin):
         shutil.copyfile(HERE/"ProjectileTrail.shader",shader)
     return plan
 
+def deduplicate_build_plan(plan):
+    """Unity needs unique explicit asset/address entries, not unique material slots."""
+    paths,addresses=plan["paths"],plan["addresses"]
+    if len(paths)!=len(addresses):raise ValueError("Mismatched bundle paths/addresses")
+    unique_paths=[];unique_addresses=[];by_path={};by_address={}
+    for path,address in zip(paths,addresses):
+        if not isinstance(path,str) or not path or not isinstance(address,str) or not address:
+            raise ValueError("Invalid explicit bundle asset/address")
+        p,a=path.casefold(),address.casefold()
+        if p in by_path or a in by_address:
+            if by_path.get(p)==(path,address) and by_address.get(a)==(path,address):
+                continue # Identical asset reference, preserve the first entry.
+            raise ValueError("Conflicting explicit bundle asset/address")
+        by_path[p]=by_address[a]=(path,address)
+        unique_paths.append(path);unique_addresses.append(address)
+    if len(unique_paths)!=len(paths):
+        print("IOS_BUNDLE_PLAN_DEDUP: removed "+str(len(paths)-len(unique_paths))+" identical asset/address entries",flush=True)
+    plan["paths"]=unique_paths;plan["addresses"]=unique_addresses
+    # Shader preparation and source material slots are separate. Do not alter
+    # the original skin manifest, renderer material arrays or texture references.
+    return plan
+
 def install_adapter(path):
     p=pathlib.Path(path);s=p.read_text()
     anchor='    editor=project/"Assets/Editor"'
     if s.count(anchor)!=1 or "add_clips_to_plan" in s:raise ValueError("Unexpected pinned prepare_conversion.py")
-    p.write_text(s.replace(anchor,'    import os\n    if os.environ.get("IOS_CONTENT_CONVERT") == "1":\n        from content_converter import add_clips_to_plan\n        add_clips_to_plan(project, plan, skin)\n'+anchor))
+    p.write_text(s.replace(anchor,'    import os\n    if os.environ.get("IOS_CONTENT_CONVERT") == "1":\n        from content_converter import add_clips_to_plan\n        add_clips_to_plan(project, plan, skin)\n    from content_converter import deduplicate_build_plan\n    deduplicate_build_plan(plan)\n'+anchor))
     from projectile_extract import patch_visual_extract,patch_builder
     patch_visual_extract(p.with_name("visual_extract.py"))
     patch_builder(p.with_name("BuildSkinBundle.cs"))
