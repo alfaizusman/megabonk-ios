@@ -80,9 +80,9 @@ jobs:
           git -C expansion-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
           git -C expansion-source sparse-checkout init --cone
           git -C expansion-source sparse-checkout set tools/ios-features/mod-expansion
-          git -C expansion-source fetch --depth 1 --filter=blob:none origin 0eb5ac22b54564d0825302c0d41e09157a65c172
+          git -C expansion-source fetch --depth 1 --filter=blob:none origin fe3c9b43854c301c8931eedff77cb07493313511
           git -C expansion-source checkout -q --detach FETCH_HEAD
-          test "$(git -C expansion-source rev-parse HEAD)" = "0eb5ac22b54564d0825302c0d41e09157a65c172"
+          test "$(git -C expansion-source rev-parse HEAD)" = "fe3c9b43854c301c8931eedff77cb07493313511"
       - name: Fetch pinned skin converter source
         shell: bash
         run: |
