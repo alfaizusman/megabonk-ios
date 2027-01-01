@@ -20,6 +20,10 @@ name: Build Megabonk iOS
           - macos-26-intel
         default: macos-latest
         required: true
+      iphone_duo:
+        description: Build for iPhone Duo (uses the xcode-27 runner instead of the one above)
+        type: boolean
+        default: false
       operation:
         description: Deploy the free leaderboard first, or build the IPA
         type: choice
@@ -90,6 +94,25 @@ jobs:
           python3 -B feature-source/tools/ios-features/test_pinned_overlays.py .github/workflows/build-ios.yml
           python3 -B feature-source/tools/ios-features/mod-expansion/test_expansion.py -v
           echo "Source-only feature tests passed; Unity/Xcode and device tests pending."
+
+      - name: Fetch pinned iPhone Duo source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q duo-source
+          git -C duo-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C duo-source sparse-checkout init --cone
+          git -C duo-source sparse-checkout set tools/ios-features
+          git -C duo-source fetch --depth 1 --filter=blob:none origin 7969faa72d74cbe91e0949b4dea511fc4b571bcd
+          git -C duo-source checkout -q --detach FETCH_HEAD
+          test "$(git -C duo-source rev-parse HEAD)" = "7969faa72d74cbe91e0949b4dea511fc4b571bcd"
+
+      - name: Test iPhone Duo source
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd duo-source/tools/ios-features/duo && python3 -B test_xcode_duo.py)
+          python3 -B duo-source/tools/ios-features/test_pinned_overlays.py .github/workflows/build-ios.yml
 
       - name: Test pinned Lua bridge and generate original mod examples
         shell: bash
@@ -214,15 +237,19 @@ jobs:
             xcrun --sdk iphoneos clang++ -fobjc-arc -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" "$dst/tools/ios-skin-proof/runtime/IosSkinPicker.mm"
           fi
 
-      - name: Check game ZIP secret and disk
+      - name: Check game ZIP source and disk
         env:
+          GH_TOKEN: ${{ github.token }}
           GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
         run: |
-          if [ -z "$GAME_ZIP_URL" ]; then
-            echo "::error::Missing repository secret: GAME_ZIP_URL"
+          if [ -n "$GAME_ZIP_URL" ]; then
+            echo "Using the GAME_ZIP_URL secret."
+          elif [ "$(gh release view game-files --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[] | select(.name | endswith(".zip"))] | length')" = 1 ]; then
+            echo "Using the ZIP attached to the game-files release."
+          else
+            echo "::error::Attach one game ZIP to a release tagged game-files, or set the GAME_ZIP_URL secret."
             exit 1
           fi
-          echo "GAME_ZIP_URL secret is present."
           df -h . | tail -n 1
 
       - name: Get OpenBonk tools and overlay from public repo
@@ -253,12 +280,22 @@ jobs:
 
       - name: Download and extract full game ZIP
         env:
+          GH_TOKEN: ${{ github.token }}
           GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
         run: |
           set -euo pipefail
           mkdir -p data
           # Authorized private direct-download URL. Never echo credentials.
-          curl -fsSL --retry 3 --max-filesize 2147483648 -o data/game.zip "$GAME_ZIP_URL"
+          if [ -n "$GAME_ZIP_URL" ]; then
+            curl -fsSL --retry 3 --max-filesize 2147483648 -o data/game.zip "$GAME_ZIP_URL"
+          else
+            # No link set: use the ZIP attached to this private repository's release.
+            gh release download game-files --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --dir data/release ||
+              { echo "::error::Attach the game ZIP to a release tagged game-files, or set the GAME_ZIP_URL secret."; exit 1; }
+            files=(data/release/*.zip)
+            if [ "${#files[@]}" -ne 1 ]; then echo "::error::The game-files release must have exactly one ZIP."; exit 1; fi
+            mv "${files[0]}" data/game.zip
+          fi
           python3 - <<'PY'
           """Extract only the relevant files from one user-supplied game folder ZIP."""
           import os
@@ -1823,6 +1860,23 @@ jobs:
             test -s work/workspace/Assets/Plugins/iOS/libmegabonk_lua.a
           fi
 
+      - name: Fetch pinned iPhone Duo source
+        if: inputs.iphone_duo
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q duo-source
+          git -C duo-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C duo-source sparse-checkout init --cone
+          git -C duo-source sparse-checkout set tools/ios-features
+          git -C duo-source fetch --depth 1 --filter=blob:none origin 7969faa72d74cbe91e0949b4dea511fc4b571bcd
+          git -C duo-source checkout -q --detach FETCH_HEAD
+          test "$(git -C duo-source rev-parse HEAD)" = "7969faa72d74cbe91e0949b4dea511fc4b571bcd"
+
+      - name: Add iPhone Duo support
+        if: inputs.iphone_duo
+        run: python3 duo-source/tools/ios-features/duo/apply_duo.py "$PWD/work/workspace/Assets"
+
       - name: Setup .NET for desktop integration cleanup
         uses: actions/setup-dotnet@v4
         with:
@@ -2047,7 +2101,7 @@ jobs:
   assemble:
     name: Route A real-data IPA
     needs: preflight
-    runs-on: ${{ inputs.mac_runner }}
+    runs-on: ${{ inputs.iphone_duo && 'xcode-27' || inputs.mac_runner }}
     timeout-minutes: 360
     steps:
       - name: Require a private repository
@@ -2069,12 +2123,12 @@ jobs:
 
       - name: Resolve runner architecture
         env:
-          SELECTED_RUNNER: ${{ inputs.mac_runner }}
+          SELECTED_RUNNER: ${{ inputs.iphone_duo && 'xcode-27' || inputs.mac_runner }}
         run: |
           set -euo pipefail
           host="$(uname -m)"
           case "$SELECTED_RUNNER:$host" in
-            macos-26-intel:x86_64|macos-latest:arm64) ;;
+            macos-26-intel:x86_64|macos-latest:arm64|xcode-27:arm64) ;;
             *) echo "::error::Unexpected macOS runner architecture: $SELECTED_RUNNER / $host"; exit 1 ;;
           esac
           echo "HOST_ARCH=$host" >> "$GITHUB_ENV"
@@ -2102,6 +2156,15 @@ jobs:
             sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
             xcrun --sdk iphoneos clang++ -fobjc-arc -fno-objc-exceptions -fsyntax-only -std=c++17 -target arm64-apple-ios15.0 -isysroot "$sdk" feature-source/tools/ios-features/mod-expansion/IosSkinPicker.mm
           fi
+
+      - name: Check iPhone Duo SDK before the long build
+        if: inputs.iphone_duo
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK: $sdk"
+          python3 -c 'import sys; sys.exit(tuple(map(int, sys.argv[1].split(".")[:2])) < (27, 1))' "$sdk" ||
+            { echo "::error::iPhone Duo needs the iOS 27.1 SDK or later."; exit 1; }
 
       - name: Fetch isolated runtime skin source
         run: |
@@ -2174,7 +2237,7 @@ jobs:
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: |
           missing=0
-          for name in GAME_ZIP_URL UNITY_EMAIL UNITY_PASSWORD; do
+          for name in UNITY_EMAIL UNITY_PASSWORD; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing repository secret: $name"
               missing=1
@@ -2215,12 +2278,22 @@ jobs:
 
       - name: Download and extract full game ZIP
         env:
+          GH_TOKEN: ${{ github.token }}
           GAME_ZIP_URL: ${{ secrets.GAME_ZIP_URL }}
         run: |
           set -euo pipefail
           mkdir -p data
           # Authorized private direct-download URL. Never echo credentials.
-          curl -fsSL --retry 3 --max-filesize 2147483648 -o data/game.zip "$GAME_ZIP_URL"
+          if [ -n "$GAME_ZIP_URL" ]; then
+            curl -fsSL --retry 3 --max-filesize 2147483648 -o data/game.zip "$GAME_ZIP_URL"
+          else
+            # No link set: use the ZIP attached to this private repository's release.
+            gh release download game-files --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --dir data/release ||
+              { echo "::error::Attach the game ZIP to a release tagged game-files, or set the GAME_ZIP_URL secret."; exit 1; }
+            files=(data/release/*.zip)
+            if [ "${#files[@]}" -ne 1 ]; then echo "::error::The game-files release must have exactly one ZIP."; exit 1; fi
+            mv "${files[0]}" data/game.zip
+          fi
           python3 - <<'PY'
           """Extract only the relevant files from one user-supplied game folder ZIP."""
           import os
@@ -3875,6 +3948,23 @@ jobs:
             test -s work/workspace/Assets/Plugins/iOS/libmegabonk_lua.a
           fi
 
+      - name: Fetch pinned iPhone Duo source
+        if: inputs.iphone_duo
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q duo-source
+          git -C duo-source remote add origin https://github.com/alfaizusman/megabonk-ios.git
+          git -C duo-source sparse-checkout init --cone
+          git -C duo-source sparse-checkout set tools/ios-features
+          git -C duo-source fetch --depth 1 --filter=blob:none origin 7969faa72d74cbe91e0949b4dea511fc4b571bcd
+          git -C duo-source checkout -q --detach FETCH_HEAD
+          test "$(git -C duo-source rev-parse HEAD)" = "7969faa72d74cbe91e0949b4dea511fc4b571bcd"
+
+      - name: Add iPhone Duo support
+        if: inputs.iphone_duo
+        run: python3 duo-source/tools/ios-features/duo/apply_duo.py "$PWD/work/workspace/Assets"
+
       - name: Setup .NET for desktop integration cleanup
         uses: actions/setup-dotnet@v4
         with:
@@ -4647,6 +4737,10 @@ jobs:
           ls build/iOS
           df -h . | tail -n 1
 
+      - name: Prepare Xcode project for iPhone Duo
+        if: inputs.iphone_duo
+        run: python3 duo-source/tools/ios-features/duo/xcode_duo.py export build/iOS
+
       - name: Ensure IL2CPP deploy tools (ARM)
         if: runner.arch == 'ARM64'
         run: |
@@ -4791,6 +4885,10 @@ jobs:
               apply_icon(sys.argv[1],sys.argv[2])
           PYEOF
 
+      - name: Check iPhone Duo app
+        if: inputs.iphone_duo
+        run: python3 duo-source/tools/ios-features/duo/xcode_duo.py verify "$(find derived/Build/Products -maxdepth 2 -name '*.app' -type d -print -quit)"
+
       - name: Package unsigned IPA
         run: |
           set -euo pipefail
@@ -4890,7 +4988,7 @@ jobs:
       - name: Upload private IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Megabonk-iOS-unsigned
+          name: ${{ inputs.iphone_duo && 'Megabonk-iPhone-Duo-unsigned' || 'Megabonk-iOS-unsigned' }}
           path: Megabonk-RouteA-unsigned.ipa
           if-no-files-found: error
           compression-level: 0
