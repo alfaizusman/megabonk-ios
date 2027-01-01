@@ -229,7 +229,7 @@ megabonk-ios/
 └── third_party/   # Third-party components
 ```
 
-The main branch focuses on the iOS adaptation and its reconstruction dependencies. The inherited Android release workflow, Android installation documentation, research inventories, mod examples and update files are preserved on the [OpenBonk inherited archive branch](https://github.com/alfaizusman/megabonk-ios/tree/archive/openbonk-inherited), not removed from project history. For generic Unity porting diagnostics and reusable templates, see [UnityForge](https://github.com/alfaizusman/UnityForge). The existing iOS workflow still uses its pinned reconstruction source.
+The main branch focuses on the iOS adaptation and its reconstruction dependencies. The inherited Android release workflow, Android installation documentation, research inventories, mod examples and update files are preserved on the [OpenBonk inherited archive branch](https://github.com/alfaizusman/megabonk-ios/commits/main/), not removed from project history. For generic Unity porting diagnostics and reusable templates, see [UnityForge](https://github.com/alfaizusman/UnityForge). The existing iOS workflow still uses its pinned reconstruction source.
 
 ## Build requirements and availability
 
