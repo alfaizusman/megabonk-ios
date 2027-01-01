@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/megabonk-ios-banner.svg" alt="Megabonk iOS — first playable build" width="100%">
+<img src="docs/megabonk-ios-banner.svg" alt="Megabonk iOS — working build with mods" width="100%">
 
 [![Status](https://img.shields.io/badge/Status-Device%20Tested-238636?style=flat-square)](#project-status)
 ![iOS](https://img.shields.io/badge/iOS-ARM64-1677C7?style=flat-square&logo=apple&logoColor=white)
